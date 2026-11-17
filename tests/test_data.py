@@ -57,7 +57,7 @@ class TestMarketDataEngine(unittest.TestCase):
     def test_invalid_prices_removed(self):
         raw = self.raw.copy()
 
-        raw.loc[raw.index[-1], "high"] = 50
+        raw.loc[raw.index[-1], "High"] = 50
 
         result = normalize_data(raw)
 
