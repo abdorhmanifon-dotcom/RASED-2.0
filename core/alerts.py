@@ -28,9 +28,13 @@ def build_alert(
     symbol,
     market,
     analysis,
-    timeframe="1d"
+    timeframe="1d",
+    minimum_score=55
 ):
-    if not is_qualified_signal(analysis):
+    if not is_qualified_signal(
+        analysis,
+        minimum_score
+    ):
         return None
 
     direction = analysis["direction"]
@@ -109,7 +113,9 @@ def collect_market_alerts(
         alert = build_alert(
             symbol=symbol,
             market=market,
-            analysis=analysis
+            analysis=analysis,
+            timeframe="1d",
+            minimum_score=minimum_score,
         )
 
         if alert:
