@@ -134,6 +134,40 @@ def analyze_symbol(df):
     }
 
 
+def run_market_scans():
+    from markets.sa_scanner import scan_saudi_market
+    from markets.us_scanner import scan_us_market
+
+    market_results = {}
+
+    scanners = {
+        "SA": scan_saudi_market,
+        "US": scan_us_market,
+    }
+
+    for market, scanner in scanners.items():
+        try:
+            logging.info("Starting %s market scanner", market)
+
+            results = scanner()
+            market_results[market] = results
+
+            logging.info(
+                "%s scan finished | Analyzed: %s",
+                market,
+                len(results)
+            )
+
+        except Exception:
+            logging.exception(
+                "%s market scanner failed",
+                market
+            )
+            market_results[market] = {}
+
+    return market_results
+
+
 def main():
     setup_logging()
 
@@ -142,11 +176,26 @@ def main():
     logging.info("Version: %s", APP_VERSION)
     logging.info("Central Hub Started")
     logging.info("UTC Time: %s", datetime.now(timezone.utc))
-    logging.info("Analysis Engines: 6 Loaded")
-    logging.info("Saudi Market: Pending")
-    logging.info("US Market: Pending")
+    logging.info("Analysis Engines: 5 Loaded")
+    logging.info("Saudi Market: Enabled")
+    logging.info("US Market: Enabled")
     logging.info("Telegram: Not connected")
-    logging.info("Market Data: Not connected")
+    logging.info("Market Data: yfinance")
+    logging.info("=" * 45)
+
+    results = run_market_scans()
+
+    logging.info("=" * 45)
+    logging.info("RASED 2.0 Scan Summary")
+
+    for market, market_results in results.items():
+        logging.info(
+            "%s | Stocks Analyzed: %s",
+            market,
+            len(market_results)
+        )
+
+    logging.info("Central Hub Finished")
     logging.info("=" * 45)
 
     return 0
