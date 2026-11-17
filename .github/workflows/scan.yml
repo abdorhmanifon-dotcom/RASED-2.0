@@ -1,7 +1,15 @@
+
 name: RASED 2.0 - Market Scanner
 
 on:
   workflow_dispatch:
+    inputs:
+      test_chart:
+        description: "Send one chart preview to Telegram"
+        required: true
+        type: boolean
+        default: false
+
   schedule:
     - cron: "*/30 * * * 0-4"
 
@@ -21,6 +29,7 @@ jobs:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_SA_CHAT_ID: ${{ secrets.TELEGRAM_SA_CHAT_ID }}
       TELEGRAM_US_CHAT_ID: ${{ secrets.TELEGRAM_US_CHAT_ID }}
+      RASED_TEST_CHART: ${{ github.event_name == 'workflow_dispatch' && inputs.test_chart == true && '1' || '0' }}
 
     steps:
       - name: Checkout repository
