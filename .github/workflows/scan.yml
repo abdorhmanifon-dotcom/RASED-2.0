@@ -28,5 +28,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Test Analysis Engines
+        run: python -m unittest discover -s tests -v
+
       - name: Run RASED 2.0
         run: python hub.py
