@@ -32,7 +32,11 @@ def scan_us_market():
 
             analysis = analyze_symbol(data)
 
-            results[symbol] = analysis
+            results[symbol] = {
+                "analysis": analysis["analysis"],
+                "engines": analysis["engines"],
+                "data": data,
+            }
 
             logging.info(
                 "US analysis completed | %s | %s | Score: %s",
