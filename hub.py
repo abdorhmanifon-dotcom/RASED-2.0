@@ -1,4 +1,6 @@
+
 import logging
+import os
 import sys
 from datetime import datetime, timezone
 
@@ -237,6 +239,64 @@ def deliver_alert(alert, stock_result):
             image_buffer.close()
 
 
+def send_chart_preview(market_results):
+    if os.getenv("RASED_TEST_CHART", "").strip().lower() not in {
+        "1", "true", "yes"
+    }:
+        return
+
+    logging.info("Chart preview mode enabled")
+
+    for market, results in market_results.items():
+        config = MARKET_CONFIGS[market]
+
+        if not config.get("telegram_enabled", False):
+            continue
+
+        alerts = collect_market_alerts(
+            market_results=results,
+            market=market,
+            minimum_score=config["minimum_signal_score"],
+        )
+
+        if not alerts:
+            continue
+
+        alert = alerts[0]
+        symbol = alert["symbol"]
+        stock_result = results.get(symbol, {})
+
+        logging.info(
+            "Sending chart preview | %s | %s",
+            market,
+            symbol
+        )
+
+        sent = deliver_alert(
+            alert=alert,
+            stock_result=stock_result,
+        )
+
+        if sent:
+            logging.info(
+                "Chart preview delivered | %s | %s",
+                market,
+                symbol
+            )
+        else:
+            logging.error(
+                "Chart preview delivery failed | %s | %s",
+                market,
+                symbol
+            )
+
+        return
+
+    logging.warning(
+        "Chart preview skipped | No qualified signal available"
+    )
+
+
 def process_market_alerts(market_results):
     summary = {
         "sent": 0,
@@ -346,6 +406,8 @@ def main():
     logging.info("=" * 45)
 
     results = run_market_scans()
+
+    send_chart_preview(results)
 
     alert_summary = process_market_alerts(results)
 
