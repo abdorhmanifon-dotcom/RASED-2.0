@@ -17,6 +17,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_SA_CHAT_ID: ${{ secrets.TELEGRAM_SA_CHAT_ID }}
+      TELEGRAM_US_CHAT_ID: ${{ secrets.TELEGRAM_US_CHAT_ID }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
