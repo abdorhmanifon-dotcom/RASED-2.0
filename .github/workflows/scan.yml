@@ -39,3 +39,15 @@ jobs:
 
       - name: Run RASED 2.0
         run: python hub.py
+
+      - name: Save Alert State
+        run: |
+          git config user.name "RASED Bot"
+          git config user.email "rased-bot@users.noreply.github.com"
+          git add state/
+          if ! git diff --cached --quiet; then
+            git commit -m "Update RASED alert state"
+            git push
+          else
+            echo "No state changes to save"
+          fi
