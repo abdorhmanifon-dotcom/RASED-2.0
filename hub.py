@@ -16,8 +16,11 @@ from core.state import (
     is_duplicate_alert,
     record_sent_alert,
 )
-
-from core.telegram import send_alert
+from core.telegram import (
+    send_alert,
+    send_alert_with_chart,
+)
+from core.charts import generate_chart
 
 
 APP_NAME = "RASED 2.0"
@@ -182,6 +185,58 @@ def run_market_scans():
     return market_results
 
 
+def deliver_alert(alert, stock_result):
+    symbol = alert["symbol"]
+    timeframe = alert["timeframe"]
+
+    data = stock_result.get("data")
+    analysis = stock_result.get("analysis", {})
+
+    if data is None or data.empty:
+        logging.warning(
+            "Chart data unavailable | %s",
+            symbol
+        )
+        return send_alert(alert)
+
+    image_buffer = None
+
+    try:
+        image_buffer = generate_chart(
+            df=data,
+            symbol=symbol,
+            timeframe=timeframe,
+            analysis=analysis,
+        )
+
+        sent = send_alert_with_chart(
+            alert=alert,
+            image=image_buffer,
+        )
+
+        if sent:
+            return True
+
+        logging.warning(
+            "Chart delivery failed, trying text alert | %s",
+            symbol
+        )
+
+        return send_alert(alert)
+
+    except Exception:
+        logging.exception(
+            "Chart generation failed | %s",
+            symbol
+        )
+
+        return send_alert(alert)
+
+    finally:
+        if image_buffer is not None:
+            image_buffer.close()
+
+
 def process_market_alerts(market_results):
     summary = {
         "sent": 0,
@@ -229,7 +284,12 @@ def process_market_alerts(market_results):
 
                 continue
 
-            sent = send_alert(alert)
+            stock_result = results.get(symbol, {})
+
+            sent = deliver_alert(
+                alert=alert,
+                stock_result=stock_result,
+            )
 
             if not sent:
                 summary["failed"] += 1
@@ -281,6 +341,7 @@ def main():
     logging.info("Saudi Market: Enabled")
     logging.info("US Market: Enabled")
     logging.info("Telegram: Enabled")
+    logging.info("Charts: Enabled")
     logging.info("Market Data: yfinance")
     logging.info("=" * 45)
 
