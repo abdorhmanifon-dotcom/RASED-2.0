@@ -6,7 +6,11 @@ on:
     - cron: "*/30 * * * 0-4"
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: rased-market-scanner
+  cancel-in-progress: false
 
 jobs:
   scan:
@@ -16,6 +20,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
