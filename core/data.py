@@ -1,136 +1,168 @@
-import numpy as np
+import logging
+import time
+
 import pandas as pd
+import yfinance as yf
 
 
-def validate_data(df):
-    required = {"open", "high", "low", "close", "volume"}
+REQUIRED_COLUMNS = [
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+]
 
+
+def normalize_data(df):
+    if df is None or df.empty:
+        return pd.DataFrame()
+
+    result = df.copy()
+
+    if isinstance(result.columns, pd.MultiIndex):
+        result.columns = result.columns.get_level_values(0)
+
+    result.columns = [
+        str(column).strip().lower()
+        for column in result.columns
+    ]
+
+    if not set(REQUIRED_COLUMNS).issubset(result.columns):
+        logging.error("Market data is missing required columns")
+        return pd.DataFrame()
+
+    result = result[REQUIRED_COLUMNS].copy()
+
+    for column in REQUIRED_COLUMNS:
+        result[column] = pd.to_numeric(
+            result[column],
+            errors="coerce"
+        )
+
+    result = result.dropna(subset=REQUIRED_COLUMNS)
+
+    result = result[
+        (result["high"] >= result["low"])
+        & (result["volume"] >= 0)
+        & (result["high"] >= result["open"])
+        & (result["high"] >= result["close"])
+        & (result["low"] <= result["open"])
+        & (result["low"] <= result["close"])
+    ]
+
+    result = result[~result.index.duplicated(keep="last")]
+    result = result.sort_index()
+
+    return result
+
+
+def validate_market_data(df, minimum_rows=30):
     if not isinstance(df, pd.DataFrame):
-        raise TypeError("Input must be a pandas DataFrame")
+        return False
 
-    if not required.issubset(df.columns):
-        raise ValueError("Missing required OHLCV columns")
+    if df.empty or len(df) < minimum_rows:
+        return False
 
-    if len(df) < 30:
+    if not set(REQUIRED_COLUMNS).issubset(df.columns):
+        return False
+
+    if df[REQUIRED_COLUMNS].isna().any().any():
+        return False
+
+    if (df["volume"] < 0).any():
+        return False
+
+    if (df["high"] < df["low"]).any():
         return False
 
     return True
 
 
-def calculate_relative_volume(volume, period=20):
-    average_volume = volume.rolling(
-        window=period,
-        min_periods=period
-    ).mean()
+def fetch_ohlcv(
+    symbol,
+    period="6mo",
+    interval="1d",
+    retries=3,
+    retry_delay=2
+):
+    if not isinstance(symbol, str) or not symbol.strip():
+        logging.error("Invalid symbol")
+        return pd.DataFrame()
 
-    return volume / average_volume.replace(0, np.nan)
+    symbol = symbol.strip().upper()
 
+    for attempt in range(1, retries + 1):
+        try:
+            logging.info(
+                "Fetching %s | %s | %s",
+                symbol,
+                period,
+                interval
+            )
 
-def calculate_volume_average(volume, period=20):
-    return volume.rolling(
-        window=period,
-        min_periods=period
-    ).mean()
+            raw = yf.download(
+                tickers=symbol,
+                period=period,
+                interval=interval,
+                auto_adjust=False,
+                progress=False,
+                threads=False,
+                timeout=20
+            )
 
+            data = normalize_data(raw)
 
-def calculate_buy_sell_pressure(df):
-    candle_range = (df["high"] - df["low"]).replace(0, np.nan)
+            if data.empty:
+                logging.warning(
+                    "No market data returned for %s",
+                    symbol
+                )
+                return pd.DataFrame()
 
-    buying_pressure = (
-        (df["close"] - df["low"]) / candle_range
-    ) * 100
+            if not validate_market_data(data):
+                logging.warning(
+                    "Insufficient or invalid data for %s",
+                    symbol
+                )
+                return pd.DataFrame()
 
-    selling_pressure = (
-        (df["high"] - df["close"]) / candle_range
-    ) * 100
+            logging.info(
+                "Successfully fetched %s candles for %s",
+                len(data),
+                symbol
+            )
 
-    return buying_pressure.fillna(50), selling_pressure.fillna(50)
+            return data
 
+        except Exception:
+            logging.exception(
+                "Data request failed for %s | Attempt %s",
+                symbol,
+                attempt
+            )
 
-def detect_volume_climax(df, rvol, threshold=2.0):
-    average_range = (
-        df["high"] - df["low"]
-    ).rolling(20, min_periods=10).mean()
+            if attempt < retries:
+                time.sleep(retry_delay)
 
-    candle_range = df["high"] - df["low"]
-
-    return (
-        (rvol >= threshold)
-        & (candle_range >= average_range * 1.5)
-    ).fillna(False)
-
-
-def analyze_volume(df):
-    if not validate_data(df):
-        return pd.DataFrame(index=df.index)
-
-    result = df.copy()
-
-    result["volume_sma_5"] = calculate_volume_average(
-        result["volume"], 5
-    )
-
-    result["volume_sma_10"] = calculate_volume_average(
-        result["volume"], 10
-    )
-
-    result["volume_sma_20"] = calculate_volume_average(
-        result["volume"], 20
-    )
-
-    result["rvol"] = calculate_relative_volume(
-        result["volume"], 20
-    )
-
-    buying, selling = calculate_buy_sell_pressure(result)
-
-    result["buying_pressure"] = buying
-    result["selling_pressure"] = selling
-
-    result["volume_strong"] = result["rvol"] >= 1.5
-    result["volume_extreme"] = result["rvol"] >= 2.0
-
-    result["volume_climax"] = detect_volume_climax(
-        result, result["rvol"]
-    )
-
-    result["volume_direction"] = np.select(
-        [
-            result["buying_pressure"] > result["selling_pressure"],
-            result["selling_pressure"] > result["buying_pressure"],
-        ],
-        [
-            "BUYING",
-            "SELLING",
-        ],
-        default="NEUTRAL"
-    )
-
-    return result
+    return pd.DataFrame()
 
 
-def get_volume_signals(df):
-    data = analyze_volume(df)
+def fetch_multiple_symbols(
+    symbols,
+    period="6mo",
+    interval="1d"
+):
+    results = {}
 
-    if data.empty:
-        return []
+    for symbol in symbols:
+        data = fetch_ohlcv(
+            symbol=symbol,
+            period=period,
+            interval=interval
+        )
 
-    current = data.iloc[-1]
-    signals = []
+        if not data.empty:
+            results[symbol] = data
 
-    if pd.notna(current["rvol"]):
-        if current["rvol"] >= 2.0:
-            signals.append("VOLUME_EXPLOSION")
-        elif current["rvol"] >= 1.5:
-            signals.append("HIGH_VOLUME")
-
-    if bool(current["volume_climax"]):
-        signals.append("VOLUME_CLIMAX")
-
-    if current["volume_direction"] == "BUYING":
-        signals.append("BUYING_PRESSURE")
-
-    elif current["volume_direction"] == "SELLING":
-        signals.append("SELLING_PRESSURE")
-
-    return signals
+    return results
