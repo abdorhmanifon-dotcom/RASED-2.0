@@ -32,7 +32,11 @@ def scan_saudi_market():
 
             analysis = analyze_symbol(data)
 
-            results[symbol] = analysis
+            results[symbol] = {
+                "analysis": analysis["analysis"],
+                "engines": analysis["engines"],
+                "data": data,
+            }
 
             logging.info(
                 "Saudi analysis completed | %s | %s | Score: %s",
