@@ -8,6 +8,7 @@ import pandas as pd
 from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle, FancyBboxPatch
 from matplotlib.ticker import MaxNLocator, FuncFormatter
+from matplotlib.lines import Line2D
 
 
 NAVY = "#0B1D32"
@@ -19,10 +20,16 @@ GREEN_LIGHT = "#E5F5EE"
 RED = "#D94B4B"
 RED_LIGHT = "#FCEBEC"
 BLUE = "#2878D0"
+DARK_BLUE = "#0B1D32"
 GRAY = "#778596"
 LIGHT_GRAY = "#E7ECF2"
 WHITE = "#FFFFFF"
 DARK = "#18283B"
+BLACK = "#000000"
+
+VOLUME_BB_LENGTH = 20
+VOLUME_BB_MULTIPLIER = 2.0
+MARUBOZU_BODY_RATIO = 0.90
 
 
 def validate_chart_data(df):
@@ -65,6 +72,29 @@ def prepare_chart_data(df, candles=65):
     ]
 
     return data.tail(candles)
+
+
+def get_high_volume_mask(data):
+    volume = data["volume"].astype(float)
+
+    volume_average = volume.rolling(
+        window=VOLUME_BB_LENGTH,
+        min_periods=VOLUME_BB_LENGTH
+    ).mean()
+
+    volume_std = volume.rolling(
+        window=VOLUME_BB_LENGTH,
+        min_periods=VOLUME_BB_LENGTH
+    ).std(ddof=0)
+
+    volume_upper = (
+        volume_average
+        + VOLUME_BB_MULTIPLIER * volume_std
+    )
+
+    return (
+        volume > volume_upper
+    ).fillna(False)
 
 
 def format_number(value):
@@ -143,6 +173,8 @@ def draw_rounded_box(
 
 
 def draw_candles(ax, data):
+    high_volume_mask = get_high_volume_mask(data)
+
     for position, (_, candle) in enumerate(data.iterrows()):
         opening = float(candle["open"])
         closing = float(candle["close"])
@@ -150,14 +182,43 @@ def draw_candles(ax, data):
         low = float(candle["low"])
 
         bullish = closing >= opening
-        color = GREEN if bullish else RED
+
+        candle_range = high - low
+        body_size = abs(closing - opening)
+
+        is_marubozu = (
+            candle_range > 0
+            and body_size / candle_range >= MARUBOZU_BODY_RATIO
+        )
+
+        high_volume = bool(high_volume_mask.iloc[position])
+
+        if high_volume:
+            color = DARK_BLUE
+            wick_color = DARK_BLUE
+            edge_color = DARK_BLUE
+
+        elif is_marubozu:
+            color = GREEN if bullish else RED
+            wick_color = color
+            edge_color = color
+
+        elif bullish:
+            color = WHITE
+            wick_color = BLACK
+            edge_color = BLACK
+
+        else:
+            color = BLACK
+            wick_color = BLACK
+            edge_color = BLACK
 
         ax.vlines(
             position,
             low,
             high,
-            color=color,
-            linewidth=1.25,
+            color=wick_color,
+            linewidth=1.35,
             zorder=3
         )
 
@@ -181,8 +242,8 @@ def draw_candles(ax, data):
                 0.62,
                 body_height,
                 facecolor=color,
-                edgecolor=color,
-                linewidth=0.7,
+                edgecolor=edge_color,
+                linewidth=0.9,
                 zorder=4
             )
         )
@@ -199,7 +260,7 @@ def draw_volume(ax, data):
         data["volume"].to_numpy(dtype=float),
         width=0.64,
         color=colors,
-        alpha=0.72,
+        alpha=0.82,
         zorder=2
     )
 
@@ -472,7 +533,7 @@ def draw_analysis_panel(
     )
 
     figure.add_artist(
-        __import__("matplotlib.lines", fromlist=["Line2D"]).Line2D(
+        Line2D(
             [0.785, 0.95],
             [0.56, 0.56],
             transform=figure.transFigure,
