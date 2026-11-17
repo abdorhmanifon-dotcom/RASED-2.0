@@ -9,6 +9,16 @@ from engines.breakout import get_breakout_signals
 from engines.structure import get_structure_signals
 from engines.scoring import calculate_signal_score
 
+from config import MARKET_CONFIGS
+
+from core.alerts import collect_market_alerts
+from core.state import (
+    is_duplicate_alert,
+    record_sent_alert,
+)
+
+from core.telegram import send_alert
+
 
 APP_NAME = "RASED 2.0"
 APP_VERSION = "2.0.0"
@@ -147,7 +157,10 @@ def run_market_scans():
 
     for market, scanner in scanners.items():
         try:
-            logging.info("Starting %s market scanner", market)
+            logging.info(
+                "Starting %s market scanner",
+                market
+            )
 
             results = scanner()
             market_results[market] = results
@@ -163,9 +176,97 @@ def run_market_scans():
                 "%s market scanner failed",
                 market
             )
+
             market_results[market] = {}
 
     return market_results
+
+
+def process_market_alerts(market_results):
+    summary = {
+        "sent": 0,
+        "duplicates": 0,
+        "failed": 0,
+    }
+
+    for market, results in market_results.items():
+        config = MARKET_CONFIGS[market]
+
+        if not config.get("telegram_enabled", False):
+            continue
+
+        alerts = collect_market_alerts(
+            market_results=results,
+            market=market,
+            minimum_score=config["minimum_signal_score"],
+        )
+
+        logging.info(
+            "%s qualified alerts: %s",
+            market,
+            len(alerts)
+        )
+
+        for alert in alerts:
+            symbol = alert["symbol"]
+            timeframe = alert["timeframe"]
+            direction = alert["direction"]
+
+            if is_duplicate_alert(
+                market=market,
+                symbol=symbol,
+                timeframe=timeframe,
+                direction=direction,
+                cooldown_hours=24,
+            ):
+                summary["duplicates"] += 1
+
+                logging.info(
+                    "Duplicate alert skipped | %s | %s",
+                    market,
+                    symbol
+                )
+
+                continue
+
+            sent = send_alert(alert)
+
+            if not sent:
+                summary["failed"] += 1
+
+                logging.warning(
+                    "Alert delivery failed | %s | %s",
+                    market,
+                    symbol
+                )
+
+                continue
+
+            saved = record_sent_alert(
+                market=market,
+                symbol=symbol,
+                timeframe=timeframe,
+                direction=direction,
+            )
+
+            if saved:
+                summary["sent"] += 1
+
+                logging.info(
+                    "Alert sent and recorded | %s | %s",
+                    market,
+                    symbol
+                )
+            else:
+                summary["failed"] += 1
+
+                logging.error(
+                    "Alert sent but state was not saved | %s | %s",
+                    market,
+                    symbol
+                )
+
+    return summary
 
 
 def main():
@@ -179,11 +280,13 @@ def main():
     logging.info("Analysis Engines: 5 Loaded")
     logging.info("Saudi Market: Enabled")
     logging.info("US Market: Enabled")
-    logging.info("Telegram: Not connected")
+    logging.info("Telegram: Enabled")
     logging.info("Market Data: yfinance")
     logging.info("=" * 45)
 
     results = run_market_scans()
+
+    alert_summary = process_market_alerts(results)
 
     logging.info("=" * 45)
     logging.info("RASED 2.0 Scan Summary")
@@ -194,6 +297,21 @@ def main():
             market,
             len(market_results)
         )
+
+    logging.info(
+        "Alerts Sent: %s",
+        alert_summary["sent"]
+    )
+
+    logging.info(
+        "Duplicates Skipped: %s",
+        alert_summary["duplicates"]
+    )
+
+    logging.info(
+        "Delivery Failures: %s",
+        alert_summary["failed"]
+    )
 
     logging.info("Central Hub Finished")
     logging.info("=" * 45)
