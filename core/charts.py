@@ -1,6 +1,7 @@
 
 import io
-from datetime import datetime, timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -10,6 +11,7 @@ from matplotlib.patches import Rectangle
 from matplotlib.ticker import MaxNLocator, FuncFormatter
 
 from engines.classic import scan_classic_patterns
+from symbols.metadata import get_stock_info
 
 
 WHITE = "#FFFFFF"
@@ -22,6 +24,8 @@ LIGHT_GRAY = "#E7ECF2"
 
 VOLUME_BB_LENGTH = 20
 VOLUME_BB_MULTIPLIER = 2.0
+
+RIYADH_TIMEZONE = ZoneInfo("Asia/Riyadh")
 
 
 EVENT_NAMES = {
@@ -127,6 +131,21 @@ def get_date_label(value):
         return pd.Timestamp(value).strftime("%b %d").upper()
     except Exception:
         return str(value)[:10]
+
+
+def format_riyadh_datetime(value):
+    try:
+        timestamp = pd.Timestamp(value)
+
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.tz_localize("UTC")
+
+        timestamp = timestamp.tz_convert(RIYADH_TIMEZONE)
+
+        return timestamp.strftime("%Y-%m-%d %H:%M") + " AST"
+
+    except Exception:
+        return "وقت غير متاح"
 
 
 def draw_candles(ax, data):
@@ -461,7 +480,11 @@ def create_chart(
         else {}
     )
 
+    if not isinstance(alert, dict):
+        alert = {}
+
     event_type = alert.get("event_type", "")
+
     event_name = alert.get(
         "event_name",
         EVENT_NAMES.get(event_type, "حدث فني")
@@ -475,6 +498,22 @@ def create_chart(
         else NAVY
     )
 
+    market = alert.get("market", "SA")
+
+    stock_info = get_stock_info(market, symbol)
+
+    stock_name = stock_info.get("name_ar", symbol)
+    sector = stock_info.get("sector", "غير مصنف")
+
+    event_timestamp = alert.get("timestamp")
+
+    if event_timestamp is None:
+        event_timestamp = df.index[-1]
+
+    chart_datetime = format_riyadh_datetime(
+        event_timestamp
+    )
+
     figure = Figure(
         figsize=(14, 8),
         dpi=150,
@@ -484,8 +523,8 @@ def create_chart(
     figure.text(
         0.065,
         0.955,
-        str(symbol),
-        fontsize=19,
+        str(stock_name),
+        fontsize=17,
         color=BLACK,
         fontweight="bold",
         va="center"
@@ -494,7 +533,7 @@ def create_chart(
     figure.text(
         0.065,
         0.920,
-        f"{timeframe}  |  {format_number(current_price)}",
+        f"{symbol}  |  {timeframe}  |  {format_number(current_price)}",
         fontsize=9,
         color=GRAY,
         fontweight="bold"
@@ -513,7 +552,7 @@ def create_chart(
     figure.text(
         0.935,
         0.920,
-        event_name,
+        f"{sector}  |  {event_name}",
         fontsize=9,
         color=event_color,
         fontweight="bold",
@@ -613,7 +652,7 @@ def create_chart(
     figure.text(
         0.935,
         0.025,
-        datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        f"وقت الحدث: {chart_datetime} | توقيت الرياض",
         fontsize=7,
         color=GRAY,
         ha="right"
