@@ -4,19 +4,6 @@ import os
 import sys
 from datetime import datetime, timezone
 
-from engines.classic import scan_classic_patterns
-from engines.indicators import get_indicator_signals
-from engines.volume import get_volume_signals
-from engines.breakout import (
-    get_breakout_signals,
-    get_breakout_details,
-)
-from engines.structure import (
-    get_structure_signals,
-    get_structure_details,
-)
-from engines.scoring import calculate_signal_score
-
 from config import MARKET_CONFIGS
 
 from core.alerts import collect_market_alerts
@@ -43,133 +30,10 @@ def setup_logging():
     )
 
 
-def directional_result(signals, bullish, bearish, confidence=75):
-    bullish_count = sum(signal in bullish for signal in signals)
-    bearish_count = sum(signal in bearish for signal in signals)
-
-    if bullish_count > bearish_count:
-        return {
-            "direction": "BULLISH",
-            "confidence": confidence
-        }
-
-    if bearish_count > bullish_count:
-        return {
-            "direction": "BEARISH",
-            "confidence": confidence
-        }
-
-    return None
-
-
 def analyze_symbol(df):
-    engine_results = {}
-
-    classic_patterns = []
-    breakout_details = []
-    structure_details = []
-
-    try:
-        classic_patterns = scan_classic_patterns(df)
-
-        if classic_patterns:
-            pattern = classic_patterns[-1]
-
-            engine_results["classic"] = {
-                "direction": (
-                    "BULLISH"
-                    if pattern["direction"] == "bullish"
-                    else "BEARISH"
-                ),
-                "confidence": pattern.get("confidence", 75)
-            }
-
-    except Exception:
-        logging.exception("Classic engine failed")
-
-    try:
-        signals = get_indicator_signals(df)
-
-        result = directional_result(
-            signals,
-            {
-                "RSI_OVERSOLD",
-                "MACD_BULLISH_CROSS",
-                "EMA_BULLISH_TREND",
-            },
-            {
-                "RSI_OVERBOUGHT",
-                "MACD_BEARISH_CROSS",
-                "EMA_BEARISH_TREND",
-            }
-        )
-
-        if result:
-            engine_results["indicators"] = result
-
-    except Exception:
-        logging.exception("Indicators engine failed")
-
-    try:
-        signals = get_volume_signals(df)
-
-        result = directional_result(
-            signals,
-            {"BUYING_PRESSURE"},
-            {"SELLING_PRESSURE"}
-        )
-
-        if result:
-            engine_results["volume"] = result
-
-    except Exception:
-        logging.exception("Volume engine failed")
-
-    try:
-        signals = get_breakout_signals(df)
-
-        result = directional_result(
-            signals,
-            {"BULLISH_BREAKOUT"},
-            {"BEARISH_BREAKDOWN"}
-        )
-
-        if result:
-            engine_results["breakout"] = result
-
-        breakout_details = get_breakout_details(df)
-
-    except Exception:
-        logging.exception("Breakout engine failed")
-
-    try:
-        signals = get_structure_signals(df)
-
-        result = directional_result(
-            signals,
-            {"BOS_BULLISH", "CHOCH_BULLISH"},
-            {"BOS_BEARISH", "CHOCH_BEARISH"}
-        )
-
-        if result:
-            engine_results["structure"] = result
-
-        structure_details = get_structure_details(df)
-
-    except Exception:
-        logging.exception("Structure engine failed")
-
-    score = calculate_signal_score(engine_results)
-
-    engine_results["visuals"] = {
-        "classic_patterns": classic_patterns,
-        "breakout_events": breakout_details,
-        "structure_events": structure_details,
-    }
-
     return {
-        "engines": engine_results,
-        "analysis": score,
+        "engines": {},
+        "analysis": {},
     }
 
 
@@ -211,26 +75,48 @@ def run_market_scans():
     return market_results
 
 
+def get_timeframe_result(stock_result, timeframe):
+    if not isinstance(stock_result, dict):
+        return {}
+
+    timeframes = stock_result.get("timeframes", {})
+
+    if not isinstance(timeframes, dict):
+        return {}
+
+    result = timeframes.get(timeframe, {})
+
+    return result if isinstance(result, dict) else {}
+
+
 def deliver_alert(alert, stock_result):
     symbol = alert["symbol"]
     timeframe = alert["timeframe"]
 
-    data = stock_result.get("data")
-    analysis = stock_result.get("analysis", {})
-    engines = stock_result.get("engines", {})
+    timeframe_result = get_timeframe_result(
+        stock_result,
+        timeframe
+    )
+
+    data = timeframe_result.get("data")
 
     if data is None or data.empty:
         logging.warning(
-            "Chart data unavailable | %s",
-            symbol
+            "Chart data unavailable | %s | %s",
+            symbol,
+            timeframe
         )
         return send_alert(alert)
 
     image_buffer = None
 
     try:
-        chart_analysis = dict(analysis)
-        chart_analysis["engines"] = engines
+        chart_analysis = {
+            "event": alert,
+            "engines": {
+                "visuals": {}
+            }
+        }
 
         image_buffer = generate_chart(
             df=data,
@@ -256,8 +142,9 @@ def deliver_alert(alert, stock_result):
 
     except Exception:
         logging.exception(
-            "Chart generation failed | %s",
-            symbol
+            "Chart generation failed | %s | %s",
+            symbol,
+            timeframe
         )
 
         return send_alert(alert)
@@ -276,7 +163,7 @@ def send_chart_preview(market_results):
     logging.info("Chart preview mode enabled")
 
     for market, results in market_results.items():
-        config = MARKET_CONFIGS[market]
+        config = MARKET_CONFIGS.get(market, {})
 
         if not config.get("telegram_enabled", False):
             continue
@@ -284,7 +171,6 @@ def send_chart_preview(market_results):
         alerts = collect_market_alerts(
             market_results=results,
             market=market,
-            minimum_score=config["minimum_signal_score"],
         )
 
         if not alerts:
@@ -292,17 +178,17 @@ def send_chart_preview(market_results):
 
         alert = alerts[0]
         symbol = alert["symbol"]
-        stock_result = results.get(symbol, {})
 
         logging.info(
-            "Sending chart preview | %s | %s",
+            "Sending chart preview | %s | %s | %s",
             market,
-            symbol
+            symbol,
+            alert["timeframe"]
         )
 
         sent = deliver_alert(
             alert=alert,
-            stock_result=stock_result,
+            stock_result=results.get(symbol, {}),
         )
 
         if sent:
@@ -321,7 +207,7 @@ def send_chart_preview(market_results):
         return
 
     logging.warning(
-        "Chart preview skipped | No qualified signal available"
+        "Chart preview skipped | No qualified event available"
     )
 
 
@@ -333,7 +219,7 @@ def process_market_alerts(market_results):
     }
 
     for market, results in market_results.items():
-        config = MARKET_CONFIGS[market]
+        config = MARKET_CONFIGS.get(market, {})
 
         if not config.get("telegram_enabled", False):
             continue
@@ -341,7 +227,6 @@ def process_market_alerts(market_results):
         alerts = collect_market_alerts(
             market_results=results,
             market=market,
-            minimum_score=config["minimum_signal_score"],
         )
 
         logging.info(
@@ -354,38 +239,45 @@ def process_market_alerts(market_results):
             symbol = alert["symbol"]
             timeframe = alert["timeframe"]
             direction = alert["direction"]
+            event_type = alert["event_type"]
+            level = alert["level"]
+            event_id = alert["event_id"]
 
             if is_duplicate_alert(
                 market=market,
                 symbol=symbol,
                 timeframe=timeframe,
                 direction=direction,
+                event_type=event_type,
+                level=level,
+                event_id=event_id,
                 cooldown_hours=24,
             ):
                 summary["duplicates"] += 1
 
                 logging.info(
-                    "Duplicate alert skipped | %s | %s",
+                    "Duplicate event skipped | %s | %s | %s | %s",
                     market,
-                    symbol
+                    symbol,
+                    timeframe,
+                    event_type
                 )
 
                 continue
 
-            stock_result = results.get(symbol, {})
-
             sent = deliver_alert(
                 alert=alert,
-                stock_result=stock_result,
+                stock_result=results.get(symbol, {}),
             )
 
             if not sent:
                 summary["failed"] += 1
 
                 logging.warning(
-                    "Alert delivery failed | %s | %s",
+                    "Alert delivery failed | %s | %s | %s",
                     market,
-                    symbol
+                    symbol,
+                    timeframe
                 )
 
                 continue
@@ -395,21 +287,26 @@ def process_market_alerts(market_results):
                 symbol=symbol,
                 timeframe=timeframe,
                 direction=direction,
+                event_type=event_type,
+                level=level,
+                event_id=event_id,
             )
 
             if saved:
                 summary["sent"] += 1
 
                 logging.info(
-                    "Alert sent and recorded | %s | %s",
+                    "Event sent and recorded | %s | %s | %s | %s",
                     market,
-                    symbol
+                    symbol,
+                    timeframe,
+                    event_type
                 )
             else:
                 summary["failed"] += 1
 
                 logging.error(
-                    "Alert sent but state was not saved | %s | %s",
+                    "Event sent but state was not saved | %s | %s",
                     market,
                     symbol
                 )
@@ -425,7 +322,8 @@ def main():
     logging.info("Version: %s", APP_VERSION)
     logging.info("Central Hub Started")
     logging.info("UTC Time: %s", datetime.now(timezone.utc))
-    logging.info("Analysis Engines: 5 Loaded")
+    logging.info("Classic Patterns: Enabled")
+    logging.info("30m Breakouts: Enabled")
     logging.info("Saudi Market: Enabled")
     logging.info("US Market: Enabled")
     logging.info("Telegram: Enabled")
