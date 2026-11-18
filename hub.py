@@ -58,15 +58,20 @@ def directional_result(signals, bullish, bearish, confidence=75):
 
 def analyze_symbol(df):
     engine_results = {}
+    classic_patterns = []
 
     try:
-        classic = scan_classic_patterns(df)
+        classic_patterns = scan_classic_patterns(df)
 
-        if classic:
-            pattern = classic[-1]
+        if classic_patterns:
+            pattern = classic_patterns[-1]
 
             engine_results["classic"] = {
-                "direction": pattern["direction"],
+                "direction": (
+                    "BULLISH"
+                    if pattern["direction"] == "bullish"
+                    else "BEARISH"
+                ),
                 "confidence": pattern.get("confidence", 75)
             }
 
@@ -143,6 +148,9 @@ def analyze_symbol(df):
 
     score = calculate_signal_score(engine_results)
 
+    if classic_patterns and "classic" in engine_results:
+        engine_results["classic"]["patterns"] = classic_patterns
+
     return {
         "engines": engine_results,
         "analysis": score,
@@ -193,6 +201,7 @@ def deliver_alert(alert, stock_result):
 
     data = stock_result.get("data")
     analysis = stock_result.get("analysis", {})
+    engines = stock_result.get("engines", {})
 
     if data is None or data.empty:
         logging.warning(
@@ -204,11 +213,14 @@ def deliver_alert(alert, stock_result):
     image_buffer = None
 
     try:
+        chart_analysis = dict(analysis)
+        chart_analysis["engines"] = engines
+
         image_buffer = generate_chart(
             df=data,
             symbol=symbol,
             timeframe=timeframe,
-            analysis=analysis,
+            analysis=chart_analysis,
         )
 
         sent = send_alert_with_chart(
