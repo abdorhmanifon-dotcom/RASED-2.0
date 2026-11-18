@@ -9,38 +9,41 @@ from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
 from matplotlib.ticker import MaxNLocator, FuncFormatter
 
+from engines.classic import scan_classic_patterns
 
+
+WHITE = "#FFFFFF"
+BLACK = "#000000"
 NAVY = "#0B1D32"
 GREEN = "#15966D"
 RED = "#D94B4B"
-BLUE = "#2878D0"
-DARK_BLUE = "#0B1D32"
 GRAY = "#778596"
 LIGHT_GRAY = "#E7ECF2"
-WHITE = "#FFFFFF"
-BLACK = "#000000"
-PURPLE = "#805AD5"
-ORANGE = "#D97706"
 
 VOLUME_BB_LENGTH = 20
 VOLUME_BB_MULTIPLIER = 2.0
 
 
+EVENT_NAMES = {
+    "DOUBLE_TOP": "قمتان متماثلتان",
+    "DOUBLE_BOTTOM": "قاعان متماثلان",
+    "BULLISH_BREAKOUT": "اختراق مقاومة مؤكد",
+    "BEARISH_BREAKDOWN": "كسر دعم مؤكد",
+}
+
+
 def validate_chart_data(df):
     required = {"open", "high", "low", "close", "volume"}
 
-    if not isinstance(df, pd.DataFrame):
-        return False
-
-    if not required.issubset(df.columns):
-        return False
-
-    return not df.empty
+    return (
+        isinstance(df, pd.DataFrame)
+        and required.issubset(df.columns)
+        and not df.empty
+    )
 
 
 def prepare_chart_data(df, candles=65):
     data = df.copy()
-
     data["_source_position"] = np.arange(len(data))
 
     columns = [
@@ -81,12 +84,12 @@ def get_high_volume_mask(data):
     volume = data["volume"].astype(float)
 
     average = volume.rolling(
-        window=VOLUME_BB_LENGTH,
+        VOLUME_BB_LENGTH,
         min_periods=VOLUME_BB_LENGTH
     ).mean()
 
     std = volume.rolling(
-        window=VOLUME_BB_LENGTH,
+        VOLUME_BB_LENGTH,
         min_periods=VOLUME_BB_LENGTH
     ).std(ddof=0)
 
@@ -119,51 +122,11 @@ def format_volume(value):
     return f"{value:,.0f}"
 
 
-def get_direction(analysis):
-    if not isinstance(analysis, dict):
-        return "NEUTRAL"
-
-    direction = analysis.get("direction", "NEUTRAL")
-
-    if direction not in {"BULLISH", "BEARISH"}:
-        return "NEUTRAL"
-
-    return direction
-
-
-def get_signal_color(direction):
-    if direction == "BULLISH":
-        return GREEN
-
-    if direction == "BEARISH":
-        return RED
-
-    return GRAY
-
-
 def get_date_label(value):
     try:
-        date = pd.Timestamp(value)
-        return date.strftime("%b %d").upper()
+        return pd.Timestamp(value).strftime("%b %d").upper()
     except Exception:
         return str(value)[:10]
-
-
-def get_visual_data(analysis):
-    if not isinstance(analysis, dict):
-        return {}
-
-    engines = analysis.get("engines", {})
-
-    if not isinstance(engines, dict):
-        return {}
-
-    visuals = engines.get("visuals", {})
-
-    if not isinstance(visuals, dict):
-        return {}
-
-    return visuals
 
 
 def draw_candles(ax, data):
@@ -179,17 +142,15 @@ def draw_candles(ax, data):
         high_volume = bool(high_volume_mask.iloc[position])
 
         if high_volume:
-            color = DARK_BLUE
-            wick_color = DARK_BLUE
-            edge_color = DARK_BLUE
-
+            body_color = NAVY
+            wick_color = NAVY
+            edge_color = NAVY
         elif bullish:
-            color = WHITE
+            body_color = WHITE
             wick_color = BLACK
             edge_color = BLACK
-
         else:
-            color = BLACK
+            body_color = BLACK
             wick_color = BLACK
             edge_color = BLACK
 
@@ -198,7 +159,7 @@ def draw_candles(ax, data):
             low,
             high,
             color=wick_color,
-            linewidth=1.25,
+            linewidth=1.15,
             zorder=3
         )
 
@@ -206,11 +167,7 @@ def draw_candles(ax, data):
 
         body_height = max(
             abs(closing - opening),
-            max(
-                abs(high - low) * 0.003,
-                abs(closing) * 0.00001,
-                0.000001
-            )
+            max(abs(high - low) * 0.003, 0.000001)
         )
 
         ax.add_patch(
@@ -218,9 +175,9 @@ def draw_candles(ax, data):
                 (position - 0.31, body_bottom),
                 0.62,
                 body_height,
-                facecolor=color,
+                facecolor=body_color,
                 edgecolor=edge_color,
-                linewidth=0.9,
+                linewidth=0.85,
                 zorder=4
             )
         )
@@ -237,7 +194,7 @@ def draw_volume(ax, data):
         data["volume"].to_numpy(dtype=float),
         width=0.64,
         color=colors,
-        alpha=0.82,
+        alpha=0.85,
         zorder=2
     )
 
@@ -245,16 +202,12 @@ def draw_volume(ax, data):
         "VOLUME",
         fontsize=8,
         color=GRAY,
-        fontweight="bold",
-        labelpad=8
+        fontweight="bold"
     )
 
     ax.yaxis.set_major_locator(MaxNLocator(3))
-
     ax.yaxis.set_major_formatter(
-        FuncFormatter(
-            lambda value, _: format_volume(value)
-        )
+        FuncFormatter(lambda value, _: format_volume(value))
     )
 
 
@@ -267,322 +220,191 @@ def build_position_map(data):
     }
 
 
-def get_pattern_points(pattern):
-    points = pattern.get("points", [])
+def find_classic_pattern(df, event_type):
+    expected_pattern = {
+        "DOUBLE_TOP": "Double Top",
+        "DOUBLE_BOTTOM": "Double Bottom",
+    }.get(event_type)
 
-    if isinstance(points, dict):
-        points = list(points.values())
+    if expected_pattern is None:
+        return None
 
-    if not isinstance(points, (list, tuple)):
-        return []
+    try:
+        patterns = scan_classic_patterns(df)
 
-    valid_points = []
+        for pattern in reversed(patterns):
+            if not isinstance(pattern, dict):
+                continue
 
-    for point in points:
-        if not isinstance(point, dict):
-            continue
+            if pattern.get("pattern") != expected_pattern:
+                continue
 
-        try:
-            index = int(point["index"])
-            price = float(point["price"])
+            if pattern.get("status") != "confirmed":
+                continue
 
-            if np.isfinite(price):
-                valid_points.append({
-                    "index": index,
-                    "price": price
-                })
+            return pattern
 
-        except (KeyError, TypeError, ValueError):
-            continue
+    except Exception:
+        return None
 
-    return valid_points
-
-
-def get_pattern_name(pattern):
-    for key in ("name", "pattern", "type", "model"):
-        value = pattern.get(key)
-
-        if value:
-            return str(value).replace("_", " ")
-
-    return "CLASSIC PATTERN"
+    return None
 
 
-def draw_classic_patterns(ax, visuals, position_map):
-    patterns = visuals.get("classic_patterns", [])
+def draw_classic_event(ax, data, position_map, pattern, event_type):
+    points = pattern.get("points", {})
 
-    if not isinstance(patterns, list):
+    if not isinstance(points, dict):
+        return False
+
+    if event_type == "DOUBLE_TOP":
+        first_key = "first_peak"
+        second_key = "second_peak"
+        event_color = RED
+    else:
+        first_key = "first_bottom"
+        second_key = "second_bottom"
+        event_color = GREEN
+
+    first_point = points.get(first_key, {})
+    second_point = points.get(second_key, {})
+    neckline = points.get("neckline", {})
+
+    try:
+        first_index = int(first_point["index"])
+        first_price = float(first_point["price"])
+
+        second_index = int(second_point["index"])
+        second_price = float(second_point["price"])
+
+        neckline_index = int(neckline["index"])
+        neckline_price = float(neckline["price"])
+
+    except (KeyError, TypeError, ValueError):
+        return False
+
+    first_position = position_map.get(first_index)
+    second_position = position_map.get(second_index)
+    neckline_position = position_map.get(neckline_index)
+
+    if (
+        first_position is None
+        or second_position is None
+        or neckline_position is None
+    ):
+        return False
+
+    if first_position >= second_position:
+        return False
+
+    ax.plot(
+        [first_position, second_position],
+        [first_price, second_price],
+        color=event_color,
+        linewidth=2.0,
+        marker="o",
+        markersize=5,
+        zorder=8
+    )
+
+    right_position = min(
+        len(data) - 1,
+        second_position + 12
+    )
+
+    ax.plot(
+        [first_position, right_position],
+        [neckline_price, neckline_price],
+        color=NAVY,
+        linewidth=1.6,
+        linestyle="--",
+        zorder=7
+    )
+
+    ax.scatter(
+        [neckline_position],
+        [neckline_price],
+        color=NAVY,
+        s=24,
+        zorder=9
+    )
+
+    return True
+
+
+def draw_breakout_event(ax, data, alert):
+    try:
+        level = float(alert["level"])
+        event_type = alert["event_type"]
+    except (KeyError, TypeError, ValueError):
+        return False
+
+    if event_type == "BULLISH_BREAKOUT":
+        color = GREEN
+    elif event_type == "BEARISH_BREAKDOWN":
+        color = RED
+    else:
+        return False
+
+    last_position = len(data) - 1
+    start_position = max(0, last_position - 12)
+
+    ax.plot(
+        [start_position, last_position],
+        [level, level],
+        color=color,
+        linewidth=1.9,
+        linestyle="--",
+        zorder=7
+    )
+
+    ax.scatter(
+        [last_position],
+        [float(data["close"].iloc[-1])],
+        color=color,
+        s=48,
+        marker="o",
+        zorder=9
+    )
+
+    return True
+
+
+def draw_event(ax, df, data, position_map, analysis):
+    if not isinstance(analysis, dict):
         return
 
-    drawn = 0
+    alert = analysis.get("event")
 
-    for pattern in reversed(patterns):
-        if drawn >= 6:
-            break
-
-        if not isinstance(pattern, dict):
-            continue
-
-        points = get_pattern_points(pattern)
-
-        visible_points = []
-
-        for point in points:
-            position = position_map.get(point["index"])
-
-            if position is not None:
-                visible_points.append((
-                    position,
-                    point["price"]
-                ))
-
-        if len(visible_points) < 2:
-            continue
-
-        visible_points.sort(key=lambda item: item[0])
-
-        x_values = [point[0] for point in visible_points]
-        y_values = [point[1] for point in visible_points]
-
-        direction = str(
-            pattern.get("direction", "")
-        ).upper()
-
-        color = (
-            GREEN if direction == "BULLISH"
-            else RED if direction == "BEARISH"
-            else PURPLE
-        )
-
-        ax.plot(
-            x_values,
-            y_values,
-            color=color,
-            linewidth=1.8,
-            linestyle="-",
-            marker="o",
-            markersize=4,
-            alpha=0.95,
-            zorder=7
-        )
-
-        ax.annotate(
-            get_pattern_name(pattern),
-            xy=(x_values[-1], y_values[-1]),
-            xytext=(5, 9),
-            textcoords="offset points",
-            fontsize=7,
-            color=color,
-            fontweight="bold",
-            bbox={
-                "facecolor": WHITE,
-                "edgecolor": "none",
-                "alpha": 0.88,
-                "pad": 2
-            },
-            zorder=8
-        )
-
-        drawn += 1
-
-
-def draw_breakout_events(ax, visuals, position_map):
-    events = visuals.get("breakout_events", [])
-
-    if not isinstance(events, list):
+    if not isinstance(alert, dict):
         return
 
-    drawn = 0
+    event_type = alert.get("event_type")
 
-    for event in reversed(events):
-        if drawn >= 8:
-            break
+    if event_type in {"DOUBLE_TOP", "DOUBLE_BOTTOM"}:
+        pattern = find_classic_pattern(df, event_type)
 
-        if not isinstance(event, dict):
-            continue
-
-        try:
-            source_index = int(event["index"])
-            level = float(event["level"])
-            event_type = str(event.get("event", "")).upper()
-        except (KeyError, TypeError, ValueError):
-            continue
-
-        position = position_map.get(source_index)
-
-        if position is None:
-            continue
-
-        bullish_events = {
-            "BULLISH_BREAKOUT",
-            "FALSE_BREAKDOWN"
-        }
-
-        bearish_events = {
-            "BEARISH_BREAKDOWN",
-            "FALSE_BREAKOUT"
-        }
-
-        if event_type in bullish_events:
-            color = GREEN
-        elif event_type in bearish_events:
-            color = RED
-        else:
-            color = ORANGE
-
-        ax.hlines(
-            level,
-            max(0, position - 3),
-            min(len(position_map) - 1, position + 5),
-            color=color,
-            linewidth=1.25,
-            linestyle="--",
-            alpha=0.85,
-            zorder=5
-        )
-
-        label = event_type.replace("_", " ")
-
-        ax.annotate(
-            label,
-            xy=(position, level),
-            xytext=(4, 5),
-            textcoords="offset points",
-            fontsize=6.5,
-            color=color,
-            fontweight="bold",
-            bbox={
-                "facecolor": WHITE,
-                "edgecolor": "none",
-                "alpha": 0.85,
-                "pad": 1
-            },
-            zorder=8
-        )
-
-        drawn += 1
-
-
-def draw_structure_events(ax, visuals, position_map):
-    events = visuals.get("structure_events", [])
-
-    if not isinstance(events, list):
-        return
-
-    drawn = 0
-
-    for event in reversed(events):
-        if drawn >= 10:
-            break
-
-        if not isinstance(event, dict):
-            continue
-
-        event_type = str(
-            event.get("event", "")
-        ).upper()
-
-        try:
-            source_index = int(event["index"])
-            price = float(
-                event.get("price", event.get("level"))
-            )
-        except (KeyError, TypeError, ValueError):
-            continue
-
-        position = position_map.get(source_index)
-
-        if position is None:
-            continue
-
-        if event_type == "PIVOT_HIGH":
-            color = RED
-            marker = "v"
-            label = "PH"
-
-        elif event_type == "PIVOT_LOW":
-            color = GREEN
-            marker = "^"
-            label = "PL"
-
-        elif event_type in {
-            "BOS_BULLISH",
-            "CHOCH_BULLISH"
-        }:
-            color = GREEN
-            marker = "o"
-            label = event_type.replace("_", " ")
-
-        elif event_type in {
-            "BOS_BEARISH",
-            "CHOCH_BEARISH"
-        }:
-            color = RED
-            marker = "o"
-            label = event_type.replace("_", " ")
-
-        else:
-            continue
-
-        ax.scatter(
-            position,
-            price,
-            color=color,
-            marker=marker,
-            s=34,
-            zorder=9
-        )
-
-        if event_type.startswith(("BOS_", "CHOCH_")):
-            ax.annotate(
-                label,
-                xy=(position, price),
-                xytext=(4, 8),
-                textcoords="offset points",
-                fontsize=6.5,
-                color=color,
-                fontweight="bold",
-                bbox={
-                    "facecolor": WHITE,
-                    "edgecolor": "none",
-                    "alpha": 0.85,
-                    "pad": 1
-                },
-                zorder=9
+        if pattern is not None:
+            draw_classic_event(
+                ax,
+                data,
+                position_map,
+                pattern,
+                event_type
             )
 
-        drawn += 1
-
-
-def draw_engine_visuals(ax, analysis, data):
-    visuals = get_visual_data(analysis)
-
-    if not visuals:
-        return
-
-    position_map = build_position_map(data)
-
-    draw_classic_patterns(
-        ax,
-        visuals,
-        position_map
-    )
-
-    draw_breakout_events(
-        ax,
-        visuals,
-        position_map
-    )
-
-    draw_structure_events(
-        ax,
-        visuals,
-        position_map
-    )
+    elif event_type in {
+        "BULLISH_BREAKOUT",
+        "BEARISH_BREAKDOWN",
+    }:
+        draw_breakout_event(
+            ax,
+            data,
+            alert
+        )
 
 
 def format_price_axes(ax):
-    ax.yaxis.set_major_locator(MaxNLocator(8))
+    ax.yaxis.set_major_locator(MaxNLocator(7))
 
     ax.yaxis.set_major_formatter(
         FuncFormatter(
@@ -606,18 +428,11 @@ def format_price_axes(ax):
     ax.grid(
         True,
         color=LIGHT_GRAY,
-        linewidth=0.8,
-        alpha=0.85
+        linewidth=0.7,
+        alpha=0.8
     )
 
     ax.set_axisbelow(True)
-
-    ax.tick_params(
-        axis="x",
-        colors=GRAY,
-        labelsize=8,
-        length=0
-    )
 
     for spine in ax.spines.values():
         spine.set_visible(False)
@@ -633,168 +448,100 @@ def create_chart(
     if not validate_chart_data(df):
         raise ValueError("Invalid or empty chart data")
 
-    data = prepare_chart_data(
-        df,
-        candles=candles
-    )
+    data = prepare_chart_data(df, candles=candles)
 
     if len(data) < 2:
         raise ValueError("Not enough candles to create chart")
 
     current_price = float(data["close"].iloc[-1])
 
-    direction = get_direction(analysis)
-    direction_color = get_signal_color(direction)
-
-    ema20 = data["close"].ewm(
-        span=20,
-        adjust=False
-    ).mean()
-
-    reference_data = data.tail(
-        min(30, len(data))
+    alert = (
+        analysis.get("event", {})
+        if isinstance(analysis, dict)
+        else {}
     )
 
-    support = float(reference_data["low"].min())
-    resistance = float(reference_data["high"].max())
+    event_type = alert.get("event_type", "")
+    event_name = alert.get(
+        "event_name",
+        EVENT_NAMES.get(event_type, "حدث فني")
+    )
+
+    event_color = (
+        GREEN
+        if alert.get("direction") == "BULLISH"
+        else RED
+        if alert.get("direction") == "BEARISH"
+        else NAVY
+    )
 
     figure = Figure(
-        figsize=(16, 9),
+        figsize=(14, 8),
         dpi=150,
         facecolor=WHITE
     )
 
     figure.text(
-        0.055,
+        0.065,
         0.955,
         str(symbol),
-        fontsize=21,
-        color=NAVY,
+        fontsize=19,
+        color=BLACK,
         fontweight="bold",
         va="center"
     )
 
     figure.text(
-        0.055,
-        0.922,
-        f"{timeframe}  |  PRICE {format_number(current_price)}",
+        0.065,
+        0.920,
+        f"{timeframe}  |  {format_number(current_price)}",
         fontsize=9,
         color=GRAY,
         fontweight="bold"
     )
 
     figure.text(
-        0.945,
+        0.935,
         0.955,
-        f"RASED 2.0  |  {direction}",
-        fontsize=11,
-        color=direction_color,
+        "RASED 2.0",
+        fontsize=12,
+        color=NAVY,
         fontweight="bold",
-        ha="right",
-        va="center"
+        ha="right"
     )
 
     figure.text(
-        0.945,
-        0.922,
-        datetime.now(timezone.utc).strftime(
-            "%Y-%m-%d  %H:%M UTC"
-        ),
-        fontsize=8,
-        color=GRAY,
+        0.935,
+        0.920,
+        event_name,
+        fontsize=9,
+        color=event_color,
+        fontweight="bold",
         ha="right"
     )
 
     price_ax = figure.add_axes(
-        [0.075, 0.235, 0.89, 0.635]
+        [0.075, 0.245, 0.87, 0.625]
     )
 
     volume_ax = figure.add_axes(
-        [0.075, 0.085, 0.89, 0.115],
+        [0.075, 0.085, 0.87, 0.115],
         sharex=price_ax
     )
 
     price_ax.set_facecolor(WHITE)
     volume_ax.set_facecolor(WHITE)
 
-    positions = np.arange(len(data))
+    draw_candles(price_ax, data)
 
-    draw_candles(
+    position_map = build_position_map(data)
+
+    draw_event(
         price_ax,
-        data
-    )
-
-    price_ax.plot(
-        positions,
-        ema20.to_numpy(dtype=float),
-        color=BLUE,
-        linewidth=1.5,
-        label="EMA 20",
-        zorder=5
-    )
-
-    price_ax.axhline(
-        resistance,
-        color=RED,
-        linestyle="--",
-        linewidth=1.0,
-        alpha=0.65
-    )
-
-    price_ax.axhline(
-        support,
-        color=GREEN,
-        linestyle="--",
-        linewidth=1.0,
-        alpha=0.65
-    )
-
-    price_ax.axhline(
-        current_price,
-        color=NAVY,
-        linestyle=":",
-        linewidth=1.0,
-        alpha=0.65
-    )
-
-    price_ax.text(
-        len(data) - 1,
-        resistance,
-        f" R {format_number(resistance)} ",
-        color=RED,
-        fontsize=8,
-        fontweight="bold",
-        ha="right",
-        va="bottom",
-        bbox={
-            "facecolor": WHITE,
-            "edgecolor": "none",
-            "alpha": 0.9,
-            "pad": 2
-        }
-    )
-
-    price_ax.text(
-        len(data) - 1,
-        support,
-        f" S {format_number(support)} ",
-        color=GREEN,
-        fontsize=8,
-        fontweight="bold",
-        ha="right",
-        va="top",
-        bbox={
-            "facecolor": WHITE,
-            "edgecolor": "none",
-            "alpha": 0.9,
-            "pad": 2
-        }
-    )
-
-    draw_engine_visuals(
-        price_ax,
-        analysis,
-        data
+        df,
+        data,
+        position_map,
+        analysis
     )
 
     price_range = float(
@@ -802,7 +549,7 @@ def create_chart(
     )
 
     padding = max(
-        price_range * 0.09,
+        price_range * 0.10,
         abs(current_price) * 0.003,
         0.000001
     )
@@ -812,10 +559,7 @@ def create_chart(
         float(data["high"].max()) + padding
     )
 
-    price_ax.set_xlim(
-        -1,
-        len(data) + 1
-    )
+    price_ax.set_xlim(-1, len(data))
 
     format_price_axes(price_ax)
 
@@ -823,8 +567,7 @@ def create_chart(
         "PRICE",
         fontsize=8,
         color=GRAY,
-        fontweight="bold",
-        labelpad=9
+        fontweight="bold"
     )
 
     price_ax.tick_params(
@@ -832,27 +575,13 @@ def create_chart(
         labelbottom=False
     )
 
-    price_ax.legend(
-        loc="upper left",
-        frameon=False,
-        fontsize=8
-    )
+    draw_volume(volume_ax, data)
 
-    draw_volume(
-        volume_ax,
-        data
-    )
-
-    volume_ax.set_xlim(
-        -1,
-        len(data) + 1
-    )
+    volume_ax.set_xlim(-1, len(data))
 
     volume_ax.xaxis.set_major_locator(
         MaxNLocator(8, integer=True)
     )
-
-    format_price_axes(volume_ax)
 
     tick_positions = [
         int(position)
@@ -871,10 +600,20 @@ def create_chart(
         color=GRAY
     )
 
+    for spine in volume_ax.spines.values():
+        spine.set_visible(False)
+
+    volume_ax.tick_params(
+        axis="x",
+        colors=GRAY,
+        labelsize=8,
+        length=0
+    )
+
     figure.text(
-        0.965,
+        0.935,
         0.025,
-        "RASED 2.0",
+        datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         fontsize=7,
         color=GRAY,
         ha="right"
@@ -886,7 +625,7 @@ def create_chart(
         image_buffer,
         format="png",
         dpi=150,
-        facecolor=figure.get_facecolor(),
+        facecolor=WHITE,
         bbox_inches="tight",
         pad_inches=0.08
     )
