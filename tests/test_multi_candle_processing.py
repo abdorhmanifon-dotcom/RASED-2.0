@@ -44,31 +44,36 @@ def run_test():
 
     initial = pd.DataFrame(
         {
-            "Open": [99.0],
-            "High": [99.5],
-            "Low": [98.5],
-            "Close": [99.0],
+            "Open": [99.0, 99.0],
+            "High": [99.5, 99.5],
+            "Low": [98.5, 98.5],
+            "Close": [99.0, 99.0],
         },
         index=pd.date_range(
             "2026-11-18 09:30",
-            periods=1,
+            periods=2,
             freq="30min",
         ),
     )
 
     process_closed_candles(memory, initial)
 
+    assert memory["last_processed"] is not None
+    assert level["state"] == "ACTIVE_RESISTANCE"
+
+    print("PASS: Initial processing position established")
+
     print("Testing multiple candles in one processing call...")
 
     new_candles = pd.DataFrame(
         {
-            "Open": [99.5, 101.0, 100.8],
+            "Open": [99.5, 101.0, 101.0],
             "High": [101.5, 102.0, 101.2],
-            "Low": [99.2, 100.5, 99.0],
+            "Low": [99.2, 100.5, 100.0],
             "Close": [101.0, 101.5, 100.5],
         },
         index=pd.date_range(
-            "2026-11-18 10:00",
+            "2026-11-18 10:30",
             periods=3,
             freq="30min",
         ),
@@ -76,7 +81,7 @@ def run_test():
 
     df = pd.concat([initial, new_candles])
 
-    process_closed_candles(memory, df)
+    events = process_closed_candles(memory, df)
 
     assert level["state"] == "ACTIVE_SUPPORT", (
         f"Expected ACTIVE_SUPPORT, got {level['state']}"
@@ -86,8 +91,14 @@ def run_test():
         f"Expected SUPPORT, got {level['role']}"
     )
 
+    event_names = [event["event"] for event in events]
+
+    assert "RESISTANCE_BROKEN" in event_names
+    assert "RESISTANCE_BECAME_SUPPORT" in event_names
+
     print("PASS: Multiple candles processed in sequence")
-    print("PASS: Breakout and successful retest detected")
+    print("PASS: Resistance breakout detected")
+    print("PASS: Successful support retest detected")
     print("PASS: Final level state is ACTIVE_SUPPORT")
 
     print("Testing duplicate processing...")
