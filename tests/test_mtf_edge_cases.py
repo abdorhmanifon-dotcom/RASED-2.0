@@ -38,20 +38,16 @@ def test_no_chain_merging():
     )
 
     for group in groups:
-        prices = [
-            level["price"]
-            for level in group["levels"]
-        ]
+        prices = [level["price"] for level in group["levels"]]
 
         if len(prices) > 1:
             spread_percent = (
-                (max(prices) - min(prices))
-                / min(prices)
+                (max(prices) - min(prices)) / min(prices)
             ) * 100
 
             assert spread_percent <= 0.30, (
-                "Levels with excessive total spread were merged: "
-                f"{prices}, spread={spread_percent:.4f}%"
+                f"Excessive chain merging: {prices}, "
+                f"spread={spread_percent:.4f}%"
             )
 
     print("PASS: No excessive chain merging")
@@ -75,21 +71,63 @@ def test_one_level_per_timeframe():
         timeframes = group["timeframes"]
 
         assert len(timeframes) == len(set(timeframes)), (
-            "Duplicate timeframe found in group: "
-            f"{timeframes}"
+            f"Duplicate timeframe found: {timeframes}"
         )
 
         level_timeframes = [
-            level["timeframe"]
-            for level in group["levels"]
+            level["timeframe"] for level in group["levels"]
         ]
 
         assert len(level_timeframes) == len(set(level_timeframes)), (
-            "Multiple levels from the same timeframe were counted: "
-            f"{level_timeframes}"
+            f"Multiple levels from same timeframe: {level_timeframes}"
         )
 
-    print("PASS: One level maximum per timeframe in each group")
+    print("PASS: One level maximum per timeframe")
+
+
+def test_multiple_independent_clusters():
+    print("Testing multiple independent MTF clusters...")
+
+    memory = create_level_memory()
+
+    add_pivot(memory, "1h", 10, 100.00)
+    add_pivot(memory, "4h", 20, 100.05)
+    add_pivot(memory, "1d", 30, 100.08)
+
+    add_pivot(memory, "1h", 40, 110.00)
+    add_pivot(memory, "4h", 50, 110.05)
+    add_pivot(memory, "1d", 60, 110.08)
+
+    groups = find_mtf_confluence(
+        memory,
+        tolerance_percent=0.30,
+    )
+
+    valid_groups = [
+        group for group in groups
+        if len(group["levels"]) == 3
+    ]
+
+    assert len(valid_groups) == 2, (
+        f"Expected 2 independent groups, found {len(valid_groups)}"
+    )
+
+    centers = sorted(group["center"] for group in valid_groups)
+
+    assert abs(centers[0] - 100.0) < 0.20, (
+        f"First cluster center is incorrect: {centers[0]}"
+    )
+
+    assert abs(centers[1] - 110.0) < 0.20, (
+        f"Second cluster center is incorrect: {centers[1]}"
+    )
+
+    for group in valid_groups:
+        assert len(group["timeframes"]) == 3
+        assert len(set(group["timeframes"])) == 3
+
+    print("PASS: Two independent clusters detected")
+    print("PASS: Each cluster contains three timeframes")
 
 
 def run_tests():
@@ -99,9 +137,10 @@ def run_tests():
 
     test_no_chain_merging()
     test_one_level_per_timeframe()
+    test_multiple_independent_clusters()
 
     print("--------------------------------")
-    print("ALL MTF EDGE CASE TESTS PASSED")
+    print("ALL MTF EDGE TESTS PASSED")
     print("--------------------------------")
 
 
