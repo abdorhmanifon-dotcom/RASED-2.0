@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
 from engines.classic import scan_classic_patterns
@@ -22,6 +22,14 @@ MARKET_TIMEZONES = {
 }
 
 RIYADH_TIMEZONE = ZoneInfo("Asia/Riyadh")
+
+TIMEFRAME_MINUTES = {
+    "30m": 30,
+    "1h": 60,
+    "4h": 240,
+    "1d": 1440,
+    "1wk": 10080,
+}
 
 
 def normalize_event_timestamp(timestamp, market):
@@ -58,44 +66,47 @@ def is_closed_candle(data, market, timeframe="30m"):
     if data is None or data.empty:
         return False
 
-    timestamp = data.index[-1]
+    duration = TIMEFRAME_MINUTES.get(timeframe)
+
+    if duration is None:
+        return False
 
     try:
-        timezone_name = MARKET_TIMEZONES.get(
-            market,
-            "UTC"
+        timestamp = data.index[-1]
+
+        if hasattr(timestamp, "to_pydatetime"):
+            timestamp = timestamp.to_pydatetime()
+
+        elif isinstance(timestamp, str):
+            timestamp = datetime.fromisoformat(
+                timestamp.replace("Z", "+00:00")
+            )
+
+        if not isinstance(timestamp, datetime):
+            return False
+
+        market_timezone = ZoneInfo(
+            MARKET_TIMEZONES.get(market, "UTC")
         )
 
-        market_timezone = ZoneInfo(timezone_name)
-
         if timestamp.tzinfo is None:
-            timestamp = timestamp.tz_localize(
-                market_timezone
+            timestamp = timestamp.replace(
+                tzinfo=market_timezone
             )
         else:
-            timestamp = timestamp.tz_convert(
+            timestamp = timestamp.astimezone(
                 market_timezone
             )
+
+        candle_end = timestamp + timedelta(
+            minutes=duration
+        )
 
         now = datetime.now(market_timezone)
 
-        duration_minutes = {
-            "30m": 30,
-            "1h": 60,
-            "4h": 240,
-        }.get(timeframe)
-
-        if duration_minutes is None:
-            return True
-
-        from datetime import timedelta
-
-        candle_end = timestamp.to_pydatetime()
-        candle_end += timedelta(minutes=duration_minutes)
-
         return candle_end <= now
 
-    except Exception:
+    except (ValueError, TypeError, OverflowError):
         return False
 
 
@@ -109,6 +120,7 @@ def build_event_alert(
     event_id,
     event_name,
     timestamp=None,
+    points=None,
 ):
     direction_ar = {
         "BULLISH": "صعودي",
@@ -120,7 +132,7 @@ def build_event_alert(
         "US": "السوق الأمريكي",
     }.get(market, market)
 
-    stock_info = get_stock_info(market, symbol)
+    stock_info = get_stock_info(market, symbol) or {}
 
     stock_name = stock_info.get(
         "name_ar",
@@ -183,7 +195,322 @@ def build_event_alert(
         "event_id": str(event_id),
         "timestamp": normalized_timestamp,
         "created_at": created_at,
+        "points": points or {},
         "message": message,
+    }
+
+
+def _crossed_up(previous_close, current_close, level):
+    return (
+        previous_close <= level
+        and current_close > level
+    )
+
+
+def _crossed_down(previous_close, current_close, level):
+    return (
+        previous_close >= level
+        and current_close < level
+    )
+
+
+def _make_event_id(event_type, latest_index, level):
+    return (
+        f"{event_type}:"
+        f"{latest_index}:"
+        f"{float(level):.8f}"
+    )
+
+
+def _collect_double_pattern(
+    pattern,
+    pattern_name,
+    previous_close,
+    current_close,
+    latest_index,
+):
+    points = pattern.get("points", {})
+
+    if pattern_name == "Double Top":
+        first_point = points.get("first_peak", {})
+        second_point = points.get("second_peak", {})
+        neckline = points.get("neckline", {})
+
+        direction = "BEARISH"
+        event_type = "DOUBLE_TOP"
+        event_name = "تأكيد نموذج القمتين المتماثلتين"
+
+        if pattern.get("status") != "confirmed":
+            return None
+
+        level = neckline.get("price")
+
+        if level is None:
+            return None
+
+        if not _crossed_down(
+            previous_close,
+            current_close,
+            float(level),
+        ):
+            return None
+
+    else:
+        first_point = points.get("first_bottom", {})
+        second_point = points.get("second_bottom", {})
+        neckline = points.get("neckline", {})
+
+        direction = "BULLISH"
+        event_type = "DOUBLE_BOTTOM"
+        event_name = "تأكيد نموذج القاعين المتماثلين"
+
+        if pattern.get("status") != "confirmed":
+            return None
+
+        level = neckline.get("price")
+
+        if level is None:
+            return None
+
+        if not _crossed_up(
+            previous_close,
+            current_close,
+            float(level),
+        ):
+            return None
+
+    if not first_point or not second_point or not neckline:
+        return None
+
+    first_index = first_point.get("index")
+    second_index = second_point.get("index")
+
+    if first_index is None or second_index is None:
+        return None
+
+    event_id = (
+        f"{event_type}:"
+        f"{first_index}:"
+        f"{second_index}:"
+        f"{latest_index}"
+    )
+
+    return {
+        "event_type": event_type,
+        "direction": direction,
+        "event_name": event_name,
+        "level": float(level),
+        "event_id": event_id,
+        "points": points,
+    }
+
+
+def _collect_rectangle_event(
+    pattern,
+    previous_close,
+    current_close,
+    latest_index,
+):
+    points = pattern.get("points", {})
+
+    resistance = points.get("resistance", {}).get("end", {})
+    support = points.get("support", {}).get("end", {})
+
+    resistance_level = resistance.get("price")
+    support_level = support.get("price")
+
+    if resistance_level is None or support_level is None:
+        return None
+
+    resistance_level = float(resistance_level)
+    support_level = float(support_level)
+
+    if _crossed_up(
+        previous_close,
+        current_close,
+        resistance_level,
+    ):
+        event_type = "RECTANGLE_BREAKOUT"
+        direction = "BULLISH"
+        event_name = "اختراق المستطيل للأعلى"
+        level = resistance_level
+
+    elif _crossed_down(
+        previous_close,
+        current_close,
+        support_level,
+    ):
+        event_type = "RECTANGLE_BREAKDOWN"
+        direction = "BEARISH"
+        event_name = "كسر المستطيل للأسفل"
+        level = support_level
+
+    else:
+        return None
+
+    return {
+        "event_type": event_type,
+        "direction": direction,
+        "event_name": event_name,
+        "level": level,
+        "event_id": _make_event_id(
+            event_type,
+            latest_index,
+            level,
+        ),
+        "points": points,
+    }
+
+
+def _collect_triangle_event(
+    pattern,
+    previous_close,
+    current_close,
+    latest_index,
+):
+    points = pattern.get("points", {})
+
+    upper_end = points.get("upper_end", {})
+    lower_end = points.get("lower_end", {})
+
+    upper_level = upper_end.get("price")
+    lower_level = lower_end.get("price")
+
+    if upper_level is None or lower_level is None:
+        return None
+
+    upper_level = float(upper_level)
+    lower_level = float(lower_level)
+
+    pattern_name = pattern.get("pattern", "Triangle")
+
+    if _crossed_up(
+        previous_close,
+        current_close,
+        upper_level,
+    ):
+        event_type = "TRIANGLE_BREAKOUT"
+        direction = "BULLISH"
+        event_name = f"اختراق {pattern_name} للأعلى"
+        level = upper_level
+
+    elif _crossed_down(
+        previous_close,
+        current_close,
+        lower_level,
+    ):
+        event_type = "TRIANGLE_BREAKDOWN"
+        direction = "BEARISH"
+        event_name = f"كسر {pattern_name} للأسفل"
+        level = lower_level
+
+    else:
+        return None
+
+    return {
+        "event_type": event_type,
+        "direction": direction,
+        "event_name": event_name,
+        "level": level,
+        "event_id": _make_event_id(
+            event_type,
+            latest_index,
+            level,
+        ),
+        "points": points,
+    }
+
+
+def _collect_trendline_event(
+    pattern,
+    previous_close,
+    current_close,
+    latest_index,
+):
+    points = pattern.get("points", {})
+
+    start = points.get("start", {})
+    end = points.get("end", {})
+
+    start_index = start.get("index")
+    start_price = start.get("price")
+    end_index = end.get("index")
+    end_price = end.get("price")
+
+    if None in (
+        start_index,
+        start_price,
+        end_index,
+        end_price,
+    ):
+        return None
+
+    start_index = int(start_index)
+    end_index = int(end_index)
+    start_price = float(start_price)
+    end_price = float(end_price)
+
+    if end_index != latest_index:
+        return None
+
+    index_difference = end_index - start_index
+
+    if index_difference == 0:
+        return None
+
+    slope = (
+        end_price - start_price
+    ) / index_difference
+
+    previous_level = (
+        start_price
+        + slope * (latest_index - 1 - start_index)
+    )
+
+    current_level = end_price
+
+    pattern_name = pattern.get("pattern")
+
+    if pattern_name == "Uptrend":
+        if not _crossed_down(
+            previous_close,
+            current_close,
+            current_level,
+        ):
+            return None
+
+        event_type = "UPTREND_BREAKDOWN"
+        direction = "BEARISH"
+        event_name = "كسر خط الاتجاه الصاعد"
+        level = current_level
+
+    elif pattern_name == "Downtrend":
+        if not _crossed_up(
+            previous_close,
+            current_close,
+            current_level,
+        ):
+            return None
+
+        event_type = "DOWNTREND_BREAKOUT"
+        direction = "BULLISH"
+        event_name = "اختراق خط الاتجاه الهابط"
+        level = current_level
+
+    else:
+        return None
+
+    return {
+        "event_type": event_type,
+        "direction": direction,
+        "event_name": event_name,
+        "level": level,
+        "event_id": _make_event_id(
+            event_type,
+            latest_index,
+            level,
+        ),
+        "points": points,
     }
 
 
@@ -198,8 +525,25 @@ def collect_classic_alerts(
     if timeframe not in CLASSIC_TIMEFRAMES:
         return alerts
 
-    if data is None or data.empty:
+    if data is None or data.empty or len(data) < 30:
         return alerts
+
+    if not is_closed_candle(data, market, timeframe):
+        return alerts
+
+    if not {"close", "high", "low"}.issubset(data.columns):
+        return alerts
+
+    previous_close = float(data["close"].iloc[-2])
+    current_close = float(data["close"].iloc[-1])
+
+    if not (
+        previous_close > 0
+        and current_close > 0
+    ):
+        return alerts
+
+    latest_index = len(data) - 1
 
     patterns = scan_classic_patterns(data)
 
@@ -207,64 +551,73 @@ def collect_classic_alerts(
         if not isinstance(pattern, dict):
             continue
 
-        if pattern.get("status") != "confirmed":
-            continue
-
         pattern_name = pattern.get("pattern")
 
-        if pattern_name not in {
-            "Double Top",
-            "Double Bottom",
-        }:
-            continue
-
-        points = pattern.get("points", {})
+        event = None
 
         if pattern_name == "Double Top":
-            first_point = points.get("first_peak", {})
-            second_point = points.get("second_peak", {})
-            direction = "BEARISH"
-            event_type = "DOUBLE_TOP"
-            event_name = "قمتان متماثلتان"
+            event = _collect_double_pattern(
+                pattern,
+                "Double Top",
+                previous_close,
+                current_close,
+                latest_index,
+            )
 
-        else:
-            first_point = points.get("first_bottom", {})
-            second_point = points.get("second_bottom", {})
-            direction = "BULLISH"
-            event_type = "DOUBLE_BOTTOM"
-            event_name = "قاعان متماثلان"
+        elif pattern_name == "Double Bottom":
+            event = _collect_double_pattern(
+                pattern,
+                "Double Bottom",
+                previous_close,
+                current_close,
+                latest_index,
+            )
 
-        neckline = points.get("neckline", {})
+        elif pattern_name == "Rectangle":
+            event = _collect_rectangle_event(
+                pattern,
+                previous_close,
+                current_close,
+                latest_index,
+            )
 
-        if not first_point or not second_point or not neckline:
+        elif pattern_name in {
+            "Ascending Triangle",
+            "Descending Triangle",
+            "Symmetrical Triangle",
+        }:
+            event = _collect_triangle_event(
+                pattern,
+                previous_close,
+                current_close,
+                latest_index,
+            )
+
+        elif pattern_name in {
+            "Uptrend",
+            "Downtrend",
+        }:
+            event = _collect_trendline_event(
+                pattern,
+                previous_close,
+                current_close,
+                latest_index,
+            )
+
+        if event is None:
             continue
-
-        first_index = first_point.get("index")
-        second_index = second_point.get("index")
-        level = neckline.get("price")
-
-        if first_index is None or second_index is None:
-            continue
-
-        if level is None:
-            continue
-
-        event_id = (
-            f"{event_type}:"
-            f"{first_index}:"
-            f"{second_index}"
-        )
 
         alert = build_event_alert(
             symbol=symbol,
             market=market,
             timeframe=timeframe,
-            event_type=event_type,
-            direction=direction,
-            level=level,
-            event_id=event_id,
-            event_name=event_name,
+            event_type=event["event_type"],
+            direction=event["direction"],
+            level=event["level"],
+            event_id=event["event_id"],
+            event_name=event["event_name"],
             timestamp=data.index[-1],
+            points=event["points"],
         )
 
         alerts.append(alert)
@@ -289,7 +642,7 @@ def collect_breakout_alerts(
     if not is_closed_candle(
         data,
         market,
-        timeframe
+        timeframe,
     ):
         return alerts
 
@@ -301,7 +654,12 @@ def collect_breakout_alerts(
     latest_index = len(data) - 1
 
     for event in events:
-        if event.get("index") != latest_index:
+        try:
+            event_index = int(event.get("index"))
+        except (TypeError, ValueError):
+            continue
+
+        if event_index != latest_index:
             continue
 
         event_type = event.get("event")
@@ -322,12 +680,12 @@ def collect_breakout_alerts(
         if level is None:
             continue
 
-        timestamp = event.get("timestamp")
+        timestamp = data.index[event_index]
 
         event_id = (
             f"{event_type}:"
             f"{timestamp}:"
-            f"{level:.8f}"
+            f"{float(level):.8f}"
         )
 
         alert = build_event_alert(
