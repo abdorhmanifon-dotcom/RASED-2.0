@@ -4,30 +4,10 @@ import pandas as pd
 
 
 TIMEFRAME_SETTINGS = {
-    "1h": {
-        "left": 3,
-        "right": 3,
-        "major_atr": 1.00,
-        "minor_atr": 0.35,
-    },
-    "4h": {
-        "left": 4,
-        "right": 4,
-        "major_atr": 1.00,
-        "minor_atr": 0.40,
-    },
-    "1d": {
-        "left": 5,
-        "right": 5,
-        "major_atr": 1.10,
-        "minor_atr": 0.45,
-    },
-    "1wk": {
-        "left": 5,
-        "right": 5,
-        "major_atr": 1.20,
-        "minor_atr": 0.50,
-    },
+    "1h": {"left": 3, "right": 3, "major_atr": 1.00, "minor_atr": 0.35},
+    "4h": {"left": 4, "right": 4, "major_atr": 1.00, "minor_atr": 0.40},
+    "1d": {"left": 5, "right": 5, "major_atr": 1.10, "minor_atr": 0.45},
+    "1wk": {"left": 5, "right": 5, "major_atr": 1.20, "minor_atr": 0.50},
 }
 
 DEFAULT_SETTINGS = {
@@ -38,6 +18,7 @@ DEFAULT_SETTINGS = {
 }
 
 ATR_PERIOD = 14
+MIN_SWING_CANDLES = 3
 
 
 def validate_data(df):
@@ -104,7 +85,7 @@ def _is_pivot_high(highs, index, left, right):
 
     positions = np.flatnonzero(window == maximum)
 
-    return len(positions) > 0 and positions[-1] == left
+    return positions[-1] == left
 
 
 def _is_pivot_low(lows, index, left, right):
@@ -126,7 +107,7 @@ def _is_pivot_low(lows, index, left, right):
 
     positions = np.flatnonzero(window == minimum)
 
-    return len(positions) > 0 and positions[-1] == left
+    return positions[-1] == left
 
 
 def detect_candidates(df, left=3, right=3):
@@ -140,10 +121,7 @@ def detect_candidates(df, left=3, right=3):
 
     candidates = []
 
-    start = left
-    end = len(df) - right
-
-    for i in range(start, end):
+    for i in range(left, len(df) - right):
         is_high = _is_pivot_high(
             highs, i, left, right
         )
@@ -151,6 +129,10 @@ def detect_candidates(df, left=3, right=3):
         is_low = _is_pivot_low(
             lows, i, left, right
         )
+
+        # A single candle cannot be both a confirmed high and low.
+        if is_high and is_low:
+            continue
 
         if is_high:
             candidates.append({
@@ -162,7 +144,7 @@ def detect_candidates(df, left=3, right=3):
                 "confirmation_index": i + right,
             })
 
-        if is_low:
+        elif is_low:
             candidates.append({
                 "index": i,
                 "time": df.index[i],
@@ -172,70 +154,20 @@ def detect_candidates(df, left=3, right=3):
                 "confirmation_index": i + right,
             })
 
-    candidates.sort(
-        key=lambda x: (x["index"], x["type"])
-    )
+    candidates.sort(key=lambda p: p["index"])
 
     return candidates
 
 
-def resolve_same_index_pivots(candidates, df, atr):
-    if not candidates:
-        return []
-
-    close = pd.to_numeric(
-        df["Close"], errors="coerce"
-    )
-
-    grouped = {}
-
-    for pivot in candidates:
-        grouped.setdefault(
-            pivot["index"], []
-        ).append(pivot)
-
-    resolved = []
-
-    for index in sorted(grouped):
-        group = grouped[index]
-
-        if len(group) == 1:
-            resolved.append(group[0])
-            continue
-
-        current_close = close.iloc[index]
-        current_atr = atr.iloc[index]
-
-        if (
-            not np.isfinite(current_close)
-            or not np.isfinite(current_atr)
-            or current_atr <= 0
-        ):
-            resolved.append(group[0])
-            continue
-
-        strongest = max(
-            group,
-            key=lambda p: (
-                abs(p["price"] - float(current_close))
-                / float(current_atr)
-            )
-        )
-
-        resolved.append(strongest)
-
-    return resolved
-
-
-def clean_pivots(pivots):
+def clean_pivots(pivots, min_gap=MIN_SWING_CANDLES):
     if not pivots:
         return []
 
     ordered = sorted(
         pivots,
-        key=lambda x: (
-            x["index"],
-            x["confirmation_index"],
+        key=lambda p: (
+            p["index"],
+            p["confirmation_index"],
         )
     )
 
@@ -248,24 +180,44 @@ def clean_pivots(pivots):
 
         previous = cleaned[-1]
 
-        if pivot["index"] == previous["index"]:
+        # Consecutive pivots of the same type:
+        # retain the highest high or lowest low.
+        if pivot["type"] == previous["type"]:
             if pivot["type"] == "HIGH":
-                if pivot["price"] > previous["price"]:
-                    cleaned[-1] = pivot
-            elif pivot["price"] < previous["price"]:
-                cleaned[-1] = pivot
+                is_more_extreme = (
+                    pivot["price"] > previous["price"]
+                )
+            else:
+                is_more_extreme = (
+                    pivot["price"] < previous["price"]
+                )
+
+            if not is_more_extreme:
+                continue
+
+            # Do not move the pivot so close to the
+            # preceding opposite pivot that spacing breaks.
+            if len(cleaned) >= 2:
+                preceding = cleaned[-2]
+
+                if (
+                    pivot["index"] - preceding["index"]
+                    < min_gap
+                ):
+                    continue
+
+            cleaned[-1] = pivot
             continue
 
-        if pivot["type"] != previous["type"]:
-            cleaned.append(pivot)
+        # Opposite pivot must have at least two
+        # complete candles between the two pivot candles.
+        if (
+            pivot["index"] - previous["index"]
+            < min_gap
+        ):
             continue
 
-        if pivot["type"] == "HIGH":
-            if pivot["price"] > previous["price"]:
-                cleaned[-1] = pivot
-        else:
-            if pivot["price"] < previous["price"]:
-                cleaned[-1] = pivot
+        cleaned.append(pivot)
 
     return cleaned
 
@@ -291,19 +243,19 @@ def _calculate_swing_atr(first, second, atr):
         atr, second["index"]
     )
 
-    if first_atr is None or second_atr is None:
+    valid_atrs = [
+        value
+        for value in (first_atr, second_atr)
+        if value is not None
+    ]
+
+    if not valid_atrs:
         return None
 
-    reference_atr = (
-        first_atr + second_atr
-    ) / 2.0
-
-    if reference_atr <= 0:
-        return None
+    reference_atr = float(np.mean(valid_atrs))
 
     movement = abs(
-        float(second["price"])
-        - float(first["price"])
+        float(second["price"]) - float(first["price"])
     )
 
     return movement / reference_atr
@@ -320,7 +272,7 @@ def classify_pivots(
 
     ordered = sorted(
         candidates,
-        key=lambda x: x["index"]
+        key=lambda p: p["index"]
     )
 
     classified = []
@@ -332,49 +284,42 @@ def classify_pivots(
             previous = ordered[i - 1]
 
             if previous["type"] != pivot["type"]:
-                movement = _calculate_swing_atr(
-                    previous,
-                    pivot,
-                    atr
+                move = _calculate_swing_atr(
+                    previous, pivot, atr
                 )
 
-                if movement is not None:
-                    adjacent_moves.append(movement)
+                if move is not None:
+                    adjacent_moves.append(move)
 
         if i < len(ordered) - 1:
             following = ordered[i + 1]
 
             if following["type"] != pivot["type"]:
-                movement = _calculate_swing_atr(
-                    pivot,
-                    following,
-                    atr
+                move = _calculate_swing_atr(
+                    pivot, following, atr
                 )
 
-                if movement is not None:
-                    adjacent_moves.append(movement)
+                if move is not None:
+                    adjacent_moves.append(move)
 
         if not adjacent_moves:
-            continue
-
-        strongest_move = max(adjacent_moves)
-        weakest_move = min(adjacent_moves)
-
-        if len(adjacent_moves) >= 2:
-            major_strength = weakest_move
-        else:
-            major_strength = strongest_move
-
-        if major_strength >= major_threshold:
-            level = "MAJOR"
-            strength_value = major_strength
-
-        elif strongest_move >= minor_threshold:
+            strength_value = 0.0
             level = "MINOR"
-            strength_value = strongest_move
-
         else:
-            continue
+            strongest_move = max(adjacent_moves)
+
+            if len(adjacent_moves) >= 2:
+                classification_value = min(adjacent_moves)
+            else:
+                classification_value = strongest_move
+
+            level = (
+                "MAJOR"
+                if classification_value >= major_threshold
+                else "MINOR"
+            )
+
+            strength_value = strongest_move
 
         item = pivot.copy()
         item["strength"] = level
@@ -385,6 +330,60 @@ def classify_pivots(
         classified.append(item)
 
     return classified
+
+
+def analyze_swing_structure(pivots):
+    highs = [
+        p for p in pivots
+        if p["type"] == "HIGH"
+    ]
+
+    lows = [
+        p for p in pivots
+        if p["type"] == "LOW"
+    ]
+
+    high_relation = None
+    low_relation = None
+
+    if len(highs) >= 2:
+        previous_high = highs[-2]["price"]
+        latest_high = highs[-1]["price"]
+
+        if latest_high > previous_high:
+            high_relation = "HH"
+        elif latest_high < previous_high:
+            high_relation = "LH"
+        else:
+            high_relation = "EQH"
+
+    if len(lows) >= 2:
+        previous_low = lows[-2]["price"]
+        latest_low = lows[-1]["price"]
+
+        if latest_low > previous_low:
+            low_relation = "HL"
+        elif latest_low < previous_low:
+            low_relation = "LL"
+        else:
+            low_relation = "EQL"
+
+    if high_relation == "HH" and low_relation == "HL":
+        direction = "BULLISH"
+    elif high_relation == "LH" and low_relation == "LL":
+        direction = "BEARISH"
+    else:
+        direction = "RANGE"
+
+    return {
+        "direction": direction,
+        "high_relation": high_relation,
+        "low_relation": low_relation,
+        "latest_high": highs[-1] if highs else None,
+        "previous_high": highs[-2] if len(highs) >= 2 else None,
+        "latest_low": lows[-1] if lows else None,
+        "previous_low": lows[-2] if len(lows) >= 2 else None,
+    }
 
 
 def detect_pivots(
@@ -398,6 +397,15 @@ def detect_pivots(
         "highs": [],
         "lows": [],
         "all": [],
+        "structure": {
+            "direction": "UNKNOWN",
+            "high_relation": None,
+            "low_relation": None,
+            "latest_high": None,
+            "previous_high": None,
+            "latest_low": None,
+            "previous_low": None,
+        },
     }
 
     if not validate_data(df):
@@ -428,48 +436,46 @@ def detect_pivots(
         right=right,
     )
 
-    candidates = resolve_same_index_pivots(
+    # Enforce alternating swing sequence and minimum spacing.
+    swings = clean_pivots(
         candidates,
-        df,
-        atr
+        min_gap=MIN_SWING_CANDLES,
     )
 
-    cleaned_candidates = clean_pivots(
-        candidates
-    )
-
+    # ATR is used only as descriptive strength metadata.
+    # It does not remove valid swing points.
     classified = classify_pivots(
-        cleaned_candidates,
+        swings,
         atr,
         settings["major_atr"],
         settings["minor_atr"],
     )
 
-    cleaned = clean_pivots(classified)
-
     if not include_minor:
-        cleaned = [
-            pivot
-            for pivot in cleaned
-            if pivot["strength"] == "MAJOR"
+        classified = [
+            p for p in classified
+            if p["strength"] == "MAJOR"
         ]
 
     highs = [
-        pivot
-        for pivot in cleaned
-        if pivot["type"] == "HIGH"
+        p for p in classified
+        if p["type"] == "HIGH"
     ]
 
     lows = [
-        pivot
-        for pivot in cleaned
-        if pivot["type"] == "LOW"
+        p for p in classified
+        if p["type"] == "LOW"
     ]
+
+    structure = analyze_swing_structure(
+        classified
+    )
 
     return {
         "highs": highs,
         "lows": lows,
-        "all": cleaned,
+        "all": classified,
+        "structure": structure,
     }
 
 
@@ -481,13 +487,13 @@ def find_pivots(df, timeframe="1h"):
     )
 
     pivot_highs = [
-        (pivot["index"], pivot["price"])
-        for pivot in result["highs"]
+        (p["index"], p["price"])
+        for p in result["highs"]
     ]
 
     pivot_lows = [
-        (pivot["index"], pivot["price"])
-        for pivot in result["lows"]
+        (p["index"], p["price"])
+        for p in result["lows"]
     ]
 
     return pivot_highs, pivot_lows
