@@ -28,3 +28,7 @@ jobs:
       - name: Run Aramco analysis test
         run: |
           PYTHONPATH=. python tests/test_analysis.py
+
+      - name: Run Level Memory test
+        run: |
+          PYTHONPATH=. python tests/test_level_memory.py
