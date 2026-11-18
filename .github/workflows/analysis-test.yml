@@ -32,3 +32,7 @@ jobs:
       - name: Run Level Memory test
         run: |
           PYTHONPATH=. python tests/test_level_memory.py
+
+      - name: Run MTF Level Memory test
+        run: |
+          PYTHONPATH=. python tests/test_mtf_level_memory.py
