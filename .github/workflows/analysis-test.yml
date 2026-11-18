@@ -52,3 +52,7 @@ jobs:
       - name: Run Delayed Retest test
         run: |
           PYTHONPATH=. python tests/test_delayed_retest.py
+
+      - name: Run Delayed Failed Retest test
+        run: |
+          PYTHONPATH=. python tests/test_delayed_failed_retest.py
