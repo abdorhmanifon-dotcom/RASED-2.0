@@ -1,3 +1,4 @@
+
 import numpy as np
 import pandas as pd
 
@@ -77,22 +78,28 @@ def analyze_market_structure(df, window=3):
     trend = 0
     events = []
     trends = []
+    event_levels = []
 
     for i in range(len(result)):
         event = "NONE"
+        level = np.nan
 
         if bool(bullish_break.iloc[i]):
             event = "BOS_BULLISH" if trend >= 0 else "CHOCH_BULLISH"
+            level = result["last_swing_high"].iloc[i]
             trend = 1
 
         elif bool(bearish_break.iloc[i]):
             event = "BOS_BEARISH" if trend <= 0 else "CHOCH_BEARISH"
+            level = result["last_swing_low"].iloc[i]
             trend = -1
 
         events.append(event)
         trends.append(trend)
+        event_levels.append(level)
 
     result["structure_event"] = events
+    result["structure_level"] = event_levels
 
     result["market_trend"] = np.select(
         [
@@ -107,6 +114,51 @@ def analyze_market_structure(df, window=3):
     )
 
     return result
+
+
+def get_structure_details(df, window=3):
+    data = analyze_market_structure(df, window)
+
+    if data.empty:
+        return []
+
+    events = []
+
+    for position in range(len(data)):
+        row = data.iloc[position]
+
+        if bool(row["pivot_high"]):
+            events.append({
+                "event": "PIVOT_HIGH",
+                "index": position,
+                "timestamp": str(data.index[position]),
+                "price": float(row["high"]),
+            })
+
+        if bool(row["pivot_low"]):
+            events.append({
+                "event": "PIVOT_LOW",
+                "index": position,
+                "timestamp": str(data.index[position]),
+                "price": float(row["low"]),
+            })
+
+        event_name = row["structure_event"]
+
+        if event_name != "NONE":
+            events.append({
+                "event": event_name,
+                "index": position,
+                "timestamp": str(data.index[position]),
+                "level": float(row["structure_level"]),
+                "close": float(row["close"]),
+                "trend": row["market_trend"],
+            })
+
+    return sorted(
+        events,
+        key=lambda event: event["index"]
+    )
 
 
 def get_structure_signals(df, window=3):
