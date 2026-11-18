@@ -1,7 +1,8 @@
+
 import logging
 
 from config import MARKET_CONFIGS
-from core.data import fetch_ohlcv
+from core.data import fetch_market_timeframes
 from hub import analyze_symbol
 
 
@@ -17,32 +18,58 @@ def scan_saudi_market():
 
     for symbol in config["symbols"]:
         try:
-            data = fetch_ohlcv(
+            timeframe_data = fetch_market_timeframes(
                 symbol=symbol,
-                period=config["data_period"],
-                interval="1d",
+                market_config=config,
             )
 
-            if data.empty:
+            if not timeframe_data:
                 logging.warning(
-                    "Skipping %s | No valid data",
+                    "Skipping %s | No valid timeframe data",
                     symbol
                 )
                 continue
 
-            analysis = analyze_symbol(data)
+            analyses = {}
+
+            for timeframe, data in timeframe_data.items():
+                try:
+                    if timeframe == "30m":
+                        continue
+
+                    analysis = analyze_symbol(data)
+
+                    analyses[timeframe] = {
+                        "analysis": analysis["analysis"],
+                        "engines": analysis["engines"],
+                        "data": data,
+                    }
+
+                except Exception:
+                    logging.exception(
+                        "Saudi analysis failed | %s | %s",
+                        symbol,
+                        timeframe
+                    )
+
+            if "30m" in timeframe_data:
+                analyses["30m"] = {
+                    "analysis": {},
+                    "engines": {},
+                    "data": timeframe_data["30m"],
+                }
+
+            if not analyses:
+                continue
 
             results[symbol] = {
-                "analysis": analysis["analysis"],
-                "engines": analysis["engines"],
-                "data": data,
+                "timeframes": analyses,
             }
 
             logging.info(
-                "Saudi analysis completed | %s | %s | Score: %s",
+                "Saudi analysis completed | %s | Timeframes: %s",
                 symbol,
-                analysis["analysis"]["direction"],
-                analysis["analysis"]["score"],
+                ", ".join(analyses.keys())
             )
 
         except Exception:
