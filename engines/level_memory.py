@@ -303,7 +303,6 @@ def process_candle(
             except (TypeError, ValueError):
                 pass
 
-        # اختراق المقاومة بإغلاق شمعة 30 دقيقة
         if state == "ACTIVE_RESISTANCE":
 
             if previous_close <= price and close > price:
@@ -322,7 +321,6 @@ def process_candle(
                     )
                 )
 
-        # كسر الدعم بإغلاق شمعة 30 دقيقة
         elif state == "ACTIVE_SUPPORT":
 
             if previous_close >= price and close < price:
@@ -341,7 +339,6 @@ def process_candle(
                     )
                 )
 
-        # أول إعادة اختبار بعد اختراق المقاومة
         elif state == "WAITING_SUPPORT_RETEST":
 
             if not candle_touches_level(
@@ -379,7 +376,6 @@ def process_candle(
                 )
             )
 
-        # أول إعادة اختبار بعد كسر الدعم
         elif state == "WAITING_RESISTANCE_RETEST":
 
             if not candle_touches_level(
@@ -469,7 +465,6 @@ def process_closed_candles(
     last_processed = memory.get("last_processed")
 
     if last_processed is None:
-        # أول تشغيل: معالجة آخر شمعة مغلقة فقط
         positions = [len(df_30m) - 1]
 
     else:
@@ -671,103 +666,199 @@ def find_mtf_confluence(
     if not validate_memory(memory):
         return []
 
+    try:
+        tolerance_percent = float(tolerance_percent)
+    except (TypeError, ValueError):
+        return []
+
+    if not np.isfinite(tolerance_percent) or tolerance_percent < 0:
+        return []
+
     active_levels = [
         level
         for level in memory["levels"].values()
-        if level["state"] in {
-            "ACTIVE_SUPPORT",
-            "ACTIVE_RESISTANCE",
-        }
+        if (
+            isinstance(level, dict)
+            and level.get("state") in {
+                "ACTIVE_SUPPORT",
+                "ACTIVE_RESISTANCE",
+            }
+            and level.get("timeframe") in SUPPORTED_TIMEFRAMES
+            and normalize_price(level.get("price")) is not None
+        )
     ]
 
-    groups = []
+    if not active_levels:
+        return []
 
-    for level in sorted(
-        active_levels,
-        key=lambda item: item["price"],
-    ):
-        matched_group = None
+    candidates = []
+    seen_candidates = set()
 
-        for group in groups:
-            if group["role"] != level["role"]:
+    for reference in active_levels:
+        reference_price = float(reference["price"])
+        reference_role = reference["role"]
+        reference_tf = reference["timeframe"]
+
+        selected = [reference]
+
+        for timeframe in SUPPORTED_TIMEFRAMES:
+            if timeframe == reference_tf:
                 continue
 
-            center = group["center"]
+            best_level = None
+            best_distance = None
 
-            difference_percent = (
-                abs(level["price"] - center)
-                / center
-                * 100
-            )
+            for level in active_levels:
+                if level["timeframe"] != timeframe:
+                    continue
 
-            if difference_percent <= tolerance_percent:
-                matched_group = group
-                break
+                if level["role"] != reference_role:
+                    continue
 
-        if matched_group is None:
-            groups.append({
-                "role": level["role"],
-                "center": level["price"],
-                "low": level["price"],
-                "high": level["price"],
-                "levels": [level],
-                "timeframes": [level["timeframe"]],
-                "timeframe_count": 1,
-                "weight": level["timeframe_weight"],
-            })
+                price = float(level["price"])
 
-        else:
-            matched_group["levels"].append(level)
-
-            matched_group["low"] = min(
-                matched_group["low"],
-                level["price"],
-            )
-
-            matched_group["high"] = max(
-                matched_group["high"],
-                level["price"],
-            )
-
-            matched_group["center"] = float(
-                np.mean([
-                    item["price"]
-                    for item in matched_group["levels"]
-                ])
-            )
-
-            if level["timeframe"] not in matched_group["timeframes"]:
-                matched_group["timeframes"].append(
-                    level["timeframe"]
+                difference_percent = (
+                    abs(price - reference_price)
+                    / reference_price
+                    * 100
                 )
 
-            matched_group["timeframe_count"] = len(
-                matched_group["timeframes"]
-            )
+                if difference_percent > tolerance_percent:
+                    continue
 
-            matched_group["weight"] = sum(
-                TIMEFRAME_WEIGHTS[timeframe]
-                for timeframe in matched_group["timeframes"]
-            )
+                if (
+                    best_distance is None
+                    or difference_percent < best_distance
+                ):
+                    best_level = level
+                    best_distance = difference_percent
 
-    for group in groups:
-        group["timeframes"].sort(
+            if best_level is not None:
+                selected.append(best_level)
+
+        if len(selected) < 2:
+            continue
+
+        ids = tuple(sorted(
+            level["id"] for level in selected
+        ))
+
+        if ids in seen_candidates:
+            continue
+
+        seen_candidates.add(ids)
+
+        prices = [
+            float(level["price"])
+            for level in selected
+        ]
+
+        center = float(np.mean(prices))
+
+        spread_percent = (
+            (max(prices) - min(prices))
+            / center
+            * 100
+            if center > 0
+            else float("inf")
+        )
+
+        timeframes = sorted(
+            {level["timeframe"] for level in selected},
             key=lambda tf: TIMEFRAME_WEIGHTS[tf],
             reverse=True,
         )
 
-        group["level_ids"] = [
-            level["id"]
-            for level in group["levels"]
-        ]
+        weight = sum(
+            TIMEFRAME_WEIGHTS[tf]
+            for tf in timeframes
+        )
+
+        candidates.append({
+            "role": reference_role,
+            "levels": selected,
+            "level_ids": list(ids),
+            "timeframes": timeframes,
+            "timeframe_count": len(timeframes),
+            "weight": weight,
+            "center": center,
+            "low": min(prices),
+            "high": max(prices),
+            "spread_percent": spread_percent,
+        })
+
+    candidates.sort(
+        key=lambda group: (
+            -group["timeframe_count"],
+            -group["weight"],
+            group["spread_percent"],
+        )
+    )
+
+    groups = []
+    used_level_ids = set()
+
+    for candidate in candidates:
+        candidate_ids = set(candidate["level_ids"])
+
+        if candidate_ids.intersection(used_level_ids):
+            continue
+
+        used_level_ids.update(candidate_ids)
+
+        count = candidate["timeframe_count"]
+
+        if count == 4:
+            alignment = "ALL_TIMEFRAMES"
+        elif count == 3:
+            alignment = "STRONG"
+        elif count == 2:
+            alignment = "MODERATE"
+        else:
+            alignment = "SINGLE"
+
+        groups.append({
+            "role": candidate["role"],
+            "center": candidate["center"],
+            "low": candidate["low"],
+            "high": candidate["high"],
+            "levels": candidate["levels"],
+            "level_ids": candidate["level_ids"],
+            "timeframes": candidate["timeframes"],
+            "timeframe_count": count,
+            "weight": candidate["weight"],
+            "alignment": alignment,
+            "spread_percent": candidate["spread_percent"],
+        })
+
+    for level in active_levels:
+        if level["id"] in used_level_ids:
+            continue
+
+        price = float(level["price"])
+        timeframe = level["timeframe"]
+
+        groups.append({
+            "role": level["role"],
+            "center": price,
+            "low": price,
+            "high": price,
+            "levels": [level],
+            "level_ids": [level["id"]],
+            "timeframes": [timeframe],
+            "timeframe_count": 1,
+            "weight": TIMEFRAME_WEIGHTS[timeframe],
+            "alignment": "SINGLE",
+            "spread_percent": 0.0,
+        })
 
     return sorted(
         groups,
         key=lambda group: (
-            group["timeframe_count"],
-            group["weight"],
+            -group["timeframe_count"],
+            -group["weight"],
+            group["center"],
         ),
-        reverse=True,
     )
 
 
