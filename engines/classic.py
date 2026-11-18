@@ -10,7 +10,7 @@ def validate_data(df):
         raise TypeError("Input must be a pandas DataFrame")
 
     if not required.issubset(df.columns):
-        raise ValueError("DataFrame must contain high, low and close")
+        raise ValueError("Missing required OHLC columns")
 
     if len(df) < 30:
         return False
@@ -40,7 +40,12 @@ def find_pivots(df, window=3):
     return pivot_highs, pivot_lows
 
 
-def detect_double_top(df, pivot_highs, pivot_lows, tolerance=0.03):
+def detect_double_top(
+    df,
+    pivot_highs,
+    pivot_lows,
+    tolerance=0.03
+):
     if len(pivot_highs) < 2:
         return None
 
@@ -52,37 +57,55 @@ def detect_double_top(df, pivot_highs, pivot_lows, tolerance=0.03):
 
     average = (first[1] + second[1]) / 2
 
+    if average == 0:
+        return None
+
     difference = abs(first[1] - second[1]) / average
 
     if difference > tolerance:
         return None
 
-    neckline_points = [
-        price for index, price in pivot_lows
-        if first[0] < index < second[0]
+    neckline_candidates = [
+        pivot for pivot in pivot_lows
+        if first[0] < pivot[0] < second[0]
     ]
 
-    if not neckline_points:
+    if not neckline_candidates:
         return None
 
-    neckline = min(neckline_points)
-    current_close = float(df["close"].iloc[-1])
-
-    confirmed = current_close < neckline
+    neckline = min(neckline_candidates, key=lambda x: x[1])
+    confirmed = df["close"].iloc[-1] < neckline[1]
 
     return {
         "pattern": "Double Top",
         "direction": "bearish",
         "status": "confirmed" if confirmed else "forming",
-        "level": float(neckline),
-        "pattern_high": float(max(first[1], second[1])),
-        "confidence": round(
-            max(0, 100 - difference / tolerance * 30), 2
-        ),
+        "level": neckline[1],
+        "pattern_high": max(first[1], second[1]),
+        "confidence": max(60, 90 - difference * 1000),
+        "points": {
+            "first_peak": {
+                "index": first[0],
+                "price": first[1],
+            },
+            "neckline": {
+                "index": neckline[0],
+                "price": neckline[1],
+            },
+            "second_peak": {
+                "index": second[0],
+                "price": second[1],
+            },
+        },
     }
 
 
-def detect_double_bottom(df, pivot_highs, pivot_lows, tolerance=0.03):
+def detect_double_bottom(
+    df,
+    pivot_highs,
+    pivot_lows,
+    tolerance=0.03
+):
     if len(pivot_lows) < 2:
         return None
 
@@ -94,57 +117,81 @@ def detect_double_bottom(df, pivot_highs, pivot_lows, tolerance=0.03):
 
     average = (first[1] + second[1]) / 2
 
+    if average == 0:
+        return None
+
     difference = abs(first[1] - second[1]) / average
 
     if difference > tolerance:
         return None
 
-    neckline_points = [
-        price for index, price in pivot_highs
-        if first[0] < index < second[0]
+    neckline_candidates = [
+        pivot for pivot in pivot_highs
+        if first[0] < pivot[0] < second[0]
     ]
 
-    if not neckline_points:
+    if not neckline_candidates:
         return None
 
-    neckline = max(neckline_points)
-    current_close = float(df["close"].iloc[-1])
-
-    confirmed = current_close > neckline
+    neckline = max(neckline_candidates, key=lambda x: x[1])
+    confirmed = df["close"].iloc[-1] > neckline[1]
 
     return {
         "pattern": "Double Bottom",
         "direction": "bullish",
         "status": "confirmed" if confirmed else "forming",
-        "level": float(neckline),
-        "pattern_low": float(min(first[1], second[1])),
-        "confidence": round(
-            max(0, 100 - difference / tolerance * 30), 2
-        ),
+        "level": neckline[1],
+        "pattern_low": min(first[1], second[1]),
+        "confidence": max(60, 90 - difference * 1000),
+        "points": {
+            "first_bottom": {
+                "index": first[0],
+                "price": first[1],
+            },
+            "neckline": {
+                "index": neckline[0],
+                "price": neckline[1],
+            },
+            "second_bottom": {
+                "index": second[0],
+                "price": second[1],
+            },
+        },
     }
 
 
-def scan_classic_patterns(df, window=3, tolerance=0.03):
+def scan_classic_patterns(
+    df,
+    window=3,
+    tolerance=0.03
+):
     if not validate_data(df):
         return []
 
-    pivot_highs, pivot_lows = find_pivots(df, window)
-
-    results = []
-
-    double_top = detect_double_top(
-        df, pivot_highs, pivot_lows, tolerance
+    pivot_highs, pivot_lows = find_pivots(
+        df, window
     )
 
-    double_bottom = detect_double_bottom(
-        df, pivot_highs, pivot_lows, tolerance
+    patterns = []
+
+    double_top = detect_double_top(
+        df,
+        pivot_highs,
+        pivot_lows,
+        tolerance
     )
 
     if double_top:
-        results.append(double_top)
+        patterns.append(double_top)
+
+    double_bottom = detect_double_bottom(
+        df,
+        pivot_highs,
+        pivot_lows,
+        tolerance
+    )
 
     if double_bottom:
-        results.append(double_bottom)
+        patterns.append(double_bottom)
 
-    return results
-
+    return patterns
