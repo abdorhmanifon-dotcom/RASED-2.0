@@ -5,6 +5,7 @@ from engines.level_memory import (
     create_level_memory,
     ingest_confirmed_pivots,
     process_closed_candles,
+    get_recent_events,
 )
 
 
@@ -34,33 +35,28 @@ def create_memory():
     return memory, level
 
 
-def make_data():
-    index = pd.date_range(
-        "2026-11-18 09:30",
-        periods=1,
-        freq="30min",
-    )
-
-    return pd.DataFrame(
-        {
-            "Open": [99.0],
-            "High": [99.5],
-            "Low": [98.5],
-            "Close": [99.0],
-        },
-        index=index,
-    )
-
-
 def run_test():
     print("=" * 55)
     print("RASED MULTI-CANDLE PROCESSING TESTS")
     print("=" * 55)
 
     memory, level = create_memory()
-    df = make_data()
 
-    process_closed_candles(memory, df)
+    initial = pd.DataFrame(
+        {
+            "Open": [99.0],
+            "High": [99.5],
+            "Low": [98.5],
+            "Close": [99.0],
+        },
+        index=pd.date_range(
+            "2026-11-18 09:30",
+            periods=1,
+            freq="30min",
+        ),
+    )
+
+    process_closed_candles(memory, initial)
 
     print("Testing multiple candles in one processing call...")
 
@@ -78,9 +74,9 @@ def run_test():
         ),
     )
 
-    df = pd.concat([df, new_candles])
+    df = pd.concat([initial, new_candles])
 
-    events = process_closed_candles(memory, df)
+    process_closed_candles(memory, df)
 
     assert level["state"] == "ACTIVE_SUPPORT", (
         f"Expected ACTIVE_SUPPORT, got {level['state']}"
@@ -96,11 +92,11 @@ def run_test():
 
     print("Testing duplicate processing...")
 
-    events_before = len(level.get("events", []))
+    events_before = get_recent_events(memory)
 
     process_closed_candles(memory, df)
 
-    events_after = len(level.get("events", []))
+    events_after = get_recent_events(memory)
 
     assert events_after == events_before, (
         "Duplicate events detected after reprocessing"
