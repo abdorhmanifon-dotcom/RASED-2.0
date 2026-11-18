@@ -739,6 +739,26 @@ def find_mtf_confluence(
         if len(selected) < 2:
             continue
 
+        prices = [
+            float(level["price"])
+            for level in selected
+        ]
+
+        lowest_price = min(prices)
+        highest_price = max(prices)
+
+        spread_percent = (
+            (highest_price - lowest_price)
+            / lowest_price
+            * 100
+            if lowest_price > 0
+            else float("inf")
+        )
+
+        # منع دمج المستويات المتسلسلة إذا تجاوز الانتشار الكلي الحد
+        if spread_percent > tolerance_percent:
+            continue
+
         ids = tuple(sorted(
             level["id"] for level in selected
         ))
@@ -748,20 +768,7 @@ def find_mtf_confluence(
 
         seen_candidates.add(ids)
 
-        prices = [
-            float(level["price"])
-            for level in selected
-        ]
-
         center = float(np.mean(prices))
-
-        spread_percent = (
-            (max(prices) - min(prices))
-            / center
-            * 100
-            if center > 0
-            else float("inf")
-        )
 
         timeframes = sorted(
             {level["timeframe"] for level in selected},
@@ -782,8 +789,8 @@ def find_mtf_confluence(
             "timeframe_count": len(timeframes),
             "weight": weight,
             "center": center,
-            "low": min(prices),
-            "high": max(prices),
+            "low": lowest_price,
+            "high": highest_price,
             "spread_percent": spread_percent,
         })
 
