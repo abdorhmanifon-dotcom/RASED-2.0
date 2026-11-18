@@ -10,6 +10,12 @@ on:
         type: boolean
         default: false
 
+      test_liquidity:
+        description: "Test stock liquidity ranking"
+        required: true
+        type: boolean
+        default: false
+
   schedule:
     - cron: "*/30 * * * 0-4"
 
@@ -21,7 +27,63 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  liquidity_test:
+    if: github.event_name == 'workflow_dispatch' && inputs.test_liquidity == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Test Saudi and US Liquidity
+        run: |
+          python - <<'PY'
+          from symbols import SAUDI_SYMBOLS, US_SYMBOLS
+          from symbols.liquidity import rank_by_liquidity
+
+          markets = {
+              "SAUDI": SAUDI_SYMBOLS,
+              "US": US_SYMBOLS,
+          }
+
+          for market, symbols in markets.items():
+              print(f"\n========== {market} LIQUIDITY ==========")
+              print(f"Input symbols: {len(symbols)}")
+
+              results = rank_by_liquidity(symbols)
+
+              print(f"Successful symbols: {len(results)}")
+
+              for index, item in enumerate(results, 1):
+                  print(
+                      f"{index:02d}. {item['symbol']} | "
+                      f"Average turnover: {item['average_turnover']:,.2f}"
+                  )
+
+              failed = set(symbols) - {
+                  item["symbol"] for item in results
+              }
+
+              print(f"Failed symbols: {len(failed)}")
+              if failed:
+                  print("Failed list:", ", ".join(sorted(failed)))
+
+          PY
+
   scan:
+    if: github.event_name != 'workflow_dispatch' || inputs.test_liquidity != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
