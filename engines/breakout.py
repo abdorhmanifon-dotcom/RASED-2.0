@@ -1,3 +1,4 @@
+
 import numpy as np
 import pandas as pd
 
@@ -83,6 +84,50 @@ def detect_breakouts(df, period=20):
     )
 
     return result
+
+
+def get_breakout_details(df, period=20):
+    data = detect_breakouts(df, period)
+
+    if data.empty:
+        return []
+
+    events = []
+
+    event_columns = [
+        ("resistance_break", "BULLISH_BREAKOUT", "resistance"),
+        ("support_break", "BEARISH_BREAKDOWN", "support"),
+        ("false_breakout", "FALSE_BREAKOUT", "resistance"),
+        ("false_breakdown", "FALSE_BREAKDOWN", "support"),
+    ]
+
+    for column, event_name, level_column in event_columns:
+        event_positions = np.flatnonzero(
+            data[column].to_numpy(dtype=bool)
+        )
+
+        for position in event_positions:
+            row = data.iloc[position]
+            level = row[level_column]
+
+            if pd.isna(level):
+                continue
+
+            events.append({
+                "event": event_name,
+                "index": int(position),
+                "timestamp": str(data.index[position]),
+                "level": float(level),
+                "open": float(row["open"]) if "open" in data.columns else None,
+                "high": float(row["high"]),
+                "low": float(row["low"]),
+                "close": float(row["close"]),
+            })
+
+    return sorted(
+        events,
+        key=lambda event: event["index"]
+    )
 
 
 def get_breakout_signals(df, period=20):
