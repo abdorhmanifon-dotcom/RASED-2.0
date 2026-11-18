@@ -17,10 +17,6 @@ def make_pivot(index, price, pivot_type="HIGH"):
     }
 
 
-def get_levels(memory):
-    return memory["levels"]
-
-
 def test_new_levels_preserve_old_levels():
     print("Testing new levels preservation...")
 
@@ -38,11 +34,11 @@ def test_new_levels_preserve_old_levels():
         },
     )
 
-    initial_ids = {
-        level["id"] for level in get_levels(memory)
-    }
+    initial_ids = set(memory["levels"].keys())
 
-    assert len(initial_ids) == 2
+    assert len(initial_ids) == 2, (
+        f"Expected 2 initial levels, found {len(initial_ids)}"
+    )
 
     ingest_confirmed_pivots(
         memory,
@@ -56,10 +52,7 @@ def test_new_levels_preserve_old_levels():
         },
     )
 
-    levels = get_levels(memory)
-    current_ids = {
-        level["id"] for level in levels
-    }
+    current_ids = set(memory["levels"].keys())
 
     assert initial_ids.issubset(current_ids), (
         "Previous levels were lost"
@@ -77,21 +70,28 @@ def test_duplicate_pivot_ingestion():
 
     memory = create_level_memory()
 
-    pivot = make_pivot(10, 100.0, "HIGH")
-
     payload = {
         "1h": {
-            "all": [pivot]
+            "all": [
+                make_pivot(10, 100.0, "HIGH")
+            ]
         }
     }
 
     ingest_confirmed_pivots(memory, payload)
+
+    first_count = len(memory["levels"])
+
     ingest_confirmed_pivots(memory, payload)
 
-    levels = get_levels(memory)
+    second_count = len(memory["levels"])
 
-    assert len(levels) == 1, (
-        f"Duplicate level created: found {len(levels)} levels"
+    assert first_count == 1, (
+        f"Expected 1 level initially, found {first_count}"
+    )
+
+    assert second_count == first_count, (
+        f"Duplicate level created: {first_count} -> {second_count}"
     )
 
     print("PASS: Re-ingesting the same pivot does not duplicate it")
