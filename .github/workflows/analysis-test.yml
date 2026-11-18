@@ -48,3 +48,7 @@ jobs:
       - name: Run Level Lifecycle test
         run: |
           PYTHONPATH=. python tests/test_level_lifecycle.py
+
+      - name: Run Delayed Retest test
+        run: |
+          PYTHONPATH=. python tests/test_delayed_retest.py
