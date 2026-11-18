@@ -6,6 +6,25 @@ import yfinance as yf
 
 logger = logging.getLogger(__name__)
 
+EXCLUDED_US_SECTORS = {
+    "Financial Services",
+}
+
+EXCLUDED_US_INDUSTRY_KEYWORDS = (
+    "bank",
+    "financial",
+    "credit",
+    "capital markets",
+    "asset management",
+    "insurance",
+    "mortgage",
+    "broadcast",
+    "publishing",
+    "entertainment",
+    "media",
+    "advertising",
+)
+
 
 def get_company_data(symbol):
     try:
@@ -13,6 +32,7 @@ def get_company_data(symbol):
 
         market_cap = info.get("marketCap")
         sector = info.get("sector")
+        industry = info.get("industry")
         name = info.get("longName") or info.get("shortName")
 
         if not isinstance(market_cap, (int, float)) or market_cap <= 0:
@@ -24,6 +44,7 @@ def get_company_data(symbol):
             "name": name,
             "market_cap": float(market_cap),
             "sector": sector,
+            "industry": industry,
         }
 
     except Exception:
@@ -47,6 +68,19 @@ def rank_by_market_cap(symbols):
     )
 
 
+def is_excluded_us_company(company):
+    sector = (company.get("sector") or "").strip()
+    industry = (company.get("industry") or "").strip().lower()
+
+    if sector in EXCLUDED_US_SECTORS:
+        return True
+
+    return any(
+        keyword in industry
+        for keyword in EXCLUDED_US_INDUSTRY_KEYWORDS
+    )
+
+
 def select_us_by_sector(symbols, limit=50, max_per_sector=3):
     ranked = rank_by_market_cap(symbols)
 
@@ -54,6 +88,9 @@ def select_us_by_sector(symbols, limit=50, max_per_sector=3):
     sector_counts = {}
 
     for company in ranked:
+        if is_excluded_us_company(company):
+            continue
+
         sector = company.get("sector")
 
         if not sector:
