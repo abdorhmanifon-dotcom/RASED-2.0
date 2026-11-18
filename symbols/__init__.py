@@ -54,3 +54,17 @@ MARKETS = {
     "SA": SAUDI_SYMBOLS,
     "US": US_SYMBOLS,
 }
+
+
+from symbols.liquidity import rank_by_liquidity
+
+
+def get_liquid_symbols(market, limit=None):
+    symbols = MARKETS.get(market, [])
+
+    ranked = rank_by_liquidity(symbols)
+
+    if limit is not None:
+        ranked = ranked[:limit]
+
+    return [item["symbol"] for item in ranked]
