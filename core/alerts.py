@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 from engines.classic import scan_classic_patterns
 from engines.breakout import get_breakout_details
+from symbols.metadata import get_stock_info
 
 
 CLASSIC_TIMEFRAMES = {
@@ -19,6 +20,38 @@ MARKET_TIMEZONES = {
     "SA": "Asia/Riyadh",
     "US": "America/New_York",
 }
+
+RIYADH_TIMEZONE = ZoneInfo("Asia/Riyadh")
+
+
+def normalize_event_timestamp(timestamp, market):
+    if timestamp is None:
+        return None
+
+    try:
+        if hasattr(timestamp, "to_pydatetime"):
+            timestamp = timestamp.to_pydatetime()
+
+        elif isinstance(timestamp, str):
+            timestamp = datetime.fromisoformat(
+                timestamp.replace("Z", "+00:00")
+            )
+
+        if not isinstance(timestamp, datetime):
+            return None
+
+        if timestamp.tzinfo is None:
+            market_timezone = ZoneInfo(
+                MARKET_TIMEZONES.get(market, "UTC")
+            )
+            timestamp = timestamp.replace(
+                tzinfo=market_timezone
+            )
+
+        return timestamp.astimezone(RIYADH_TIMEZONE)
+
+    except (ValueError, TypeError, OverflowError):
+        return None
 
 
 def is_closed_candle(data, market, timeframe="30m"):
@@ -55,13 +88,10 @@ def is_closed_candle(data, market, timeframe="30m"):
         if duration_minutes is None:
             return True
 
-        candle_end = timestamp.to_pydatetime()
-
         from datetime import timedelta
 
-        candle_end += timedelta(
-            minutes=duration_minutes
-        )
+        candle_end = timestamp.to_pydatetime()
+        candle_end += timedelta(minutes=duration_minutes)
 
         return candle_end <= now
 
@@ -90,34 +120,68 @@ def build_event_alert(
         "US": "السوق الأمريكي",
     }.get(market, market)
 
+    stock_info = get_stock_info(market, symbol)
+
+    stock_name = stock_info.get(
+        "name_ar",
+        symbol
+    )
+
+    sector = stock_info.get(
+        "sector",
+        "غير مصنف"
+    )
+
     level = float(level)
+
+    event_datetime = normalize_event_timestamp(
+        timestamp,
+        market
+    )
+
+    if event_datetime is not None:
+        event_date = event_datetime.strftime("%Y-%m-%d")
+        event_time = event_datetime.strftime("%H:%M:%S")
+        normalized_timestamp = event_datetime.isoformat()
+    else:
+        event_date = "غير متاح"
+        event_time = "غير متاح"
+        normalized_timestamp = None
 
     created_at = datetime.now(
         timezone.utc
     ).isoformat()
 
     message = (
-        f"RASED 2.0\n"
+        f"RASED 2.0 | راصد الذكي\n"
         f"━━━━━━━━━━━━━━\n"
         f"السوق: {market_ar}\n"
-        f"السهم: {symbol}\n"
-        f"الفاصل: {timeframe}\n"
+        f"الشركة: {stock_name}\n"
+        f"الرمز: {symbol}\n"
+        f"القطاع: {sector}\n"
+        f"━━━━━━━━━━━━━━\n"
         f"الحدث: {event_name}\n"
         f"الاتجاه: {direction_ar}\n"
+        f"الفاصل الزمني: {timeframe}\n"
         f"المستوى: {level:.4f}\n"
+        f"━━━━━━━━━━━━━━\n"
+        f"التاريخ: {event_date}\n"
+        f"الوقت: {event_time} بتوقيت الرياض\n"
         f"━━━━━━━━━━━━━━"
     )
 
     return {
         "symbol": symbol,
         "market": market,
+        "stock_name": stock_name,
+        "sector": sector,
         "timeframe": timeframe,
         "direction": direction,
         "event_type": event_type,
         "event_name": event_name,
         "level": level,
         "event_id": str(event_id),
-        "timestamp": timestamp,
+        "timestamp": normalized_timestamp,
         "created_at": created_at,
         "message": message,
     }
@@ -200,6 +264,7 @@ def collect_classic_alerts(
             level=level,
             event_id=event_id,
             event_name=event_name,
+            timestamp=data.index[-1],
         )
 
         alerts.append(alert)
