@@ -7,8 +7,14 @@ from datetime import datetime, timezone
 from engines.classic import scan_classic_patterns
 from engines.indicators import get_indicator_signals
 from engines.volume import get_volume_signals
-from engines.breakout import get_breakout_signals
-from engines.structure import get_structure_signals
+from engines.breakout import (
+    get_breakout_signals,
+    get_breakout_details,
+)
+from engines.structure import (
+    get_structure_signals,
+    get_structure_details,
+)
 from engines.scoring import calculate_signal_score
 
 from config import MARKET_CONFIGS
@@ -58,7 +64,10 @@ def directional_result(signals, bullish, bearish, confidence=75):
 
 def analyze_symbol(df):
     engine_results = {}
+
     classic_patterns = []
+    breakout_details = []
+    structure_details = []
 
     try:
         classic_patterns = scan_classic_patterns(df)
@@ -128,6 +137,8 @@ def analyze_symbol(df):
         if result:
             engine_results["breakout"] = result
 
+        breakout_details = get_breakout_details(df)
+
     except Exception:
         logging.exception("Breakout engine failed")
 
@@ -143,13 +154,18 @@ def analyze_symbol(df):
         if result:
             engine_results["structure"] = result
 
+        structure_details = get_structure_details(df)
+
     except Exception:
         logging.exception("Structure engine failed")
 
     score = calculate_signal_score(engine_results)
 
-    if classic_patterns and "classic" in engine_results:
-        engine_results["classic"]["patterns"] = classic_patterns
+    engine_results["visuals"] = {
+        "classic_patterns": classic_patterns,
+        "breakout_events": breakout_details,
+        "structure_events": structure_details,
+    }
 
     return {
         "engines": engine_results,
