@@ -60,3 +60,7 @@ jobs:
       - name: Run Support Lifecycle test
         run: |
           PYTHONPATH=. python tests/test_support_lifecycle.py
+
+      - name: Run Multi-Candle Processing test
+        run: |
+          PYTHONPATH=. python tests/test_multi_candle_processing.py
