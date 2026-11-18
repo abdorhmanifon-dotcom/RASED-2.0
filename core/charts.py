@@ -30,6 +30,15 @@ TELEGRAM_FOOTER = "Telegram: RASED 2.0"
 EVENT_NAMES = {
     "DOUBLE_TOP": "نموذج قمة مزدوجة",
     "DOUBLE_BOTTOM": "نموذج قاع مزدوج",
+    "RECTANGLE": "نموذج مستطيل",
+    "RECTANGLE_BREAKOUT": "اختراق نموذج المستطيل",
+    "RECTANGLE_BREAKDOWN": "كسر نموذج المستطيل",
+    "ASCENDING_TRIANGLE": "مثلث صاعد",
+    "DESCENDING_TRIANGLE": "مثلث هابط",
+    "SYMMETRICAL_TRIANGLE": "مثلث متماثل",
+    "TRIANGLE": "نموذج مثلث",
+    "UPTREND": "خط اتجاه صاعد",
+    "DOWNTREND": "خط اتجاه هابط",
     "BULLISH_BREAKOUT": "نموذج اختراق مقاومة",
     "BEARISH_BREAKDOWN": "نموذج كسر دعم",
 }
@@ -115,7 +124,7 @@ def format_event_date(value):
 
 
 def get_event_title(alert):
-    event_type = alert.get("event_type", "")
+    event_type = str(alert.get("event_type", "")).upper()
 
     return alert.get(
         "event_name",
@@ -171,12 +180,29 @@ def build_position_map(data):
 
 
 def find_classic_pattern(df, event_type):
-    expected_pattern = {
-        "DOUBLE_TOP": "Double Top",
-        "DOUBLE_BOTTOM": "Double Bottom",
-    }.get(event_type)
+    expected_patterns = {
+        "DOUBLE_TOP": {"Double Top"},
+        "DOUBLE_BOTTOM": {"Double Bottom"},
+        "RECTANGLE": {"Rectangle"},
+        "RECTANGLE_BREAKOUT": {"Rectangle"},
+        "RECTANGLE_BREAKDOWN": {"Rectangle"},
+        "ASCENDING_TRIANGLE": {"Ascending Triangle"},
+        "DESCENDING_TRIANGLE": {"Descending Triangle"},
+        "SYMMETRICAL_TRIANGLE": {"Symmetrical Triangle"},
+        "TRIANGLE": {
+            "Ascending Triangle",
+            "Descending Triangle",
+            "Symmetrical Triangle",
+        },
+        "UPTREND": {"Uptrend"},
+        "DOWNTREND": {"Downtrend"},
+    }
 
-    if expected_pattern is None:
+    expected = expected_patterns.get(
+        str(event_type).upper()
+    )
+
+    if expected is None:
         return None
 
     try:
@@ -186,10 +212,7 @@ def find_classic_pattern(df, event_type):
             if not isinstance(pattern, dict):
                 continue
 
-            if pattern.get("pattern") != expected_pattern:
-                continue
-
-            if pattern.get("status") != "confirmed":
+            if pattern.get("pattern") not in expected:
                 continue
 
             return pattern
@@ -200,78 +223,431 @@ def find_classic_pattern(df, event_type):
     return None
 
 
-def draw_classic_event(ax, data, position_map, pattern, event_type):
-    points = pattern.get("points", {})
-
-    if not isinstance(points, dict):
-        return False
-
-    if event_type == "DOUBLE_TOP":
-        first_key = "first_peak"
-        second_key = "second_peak"
-    else:
-        first_key = "first_bottom"
-        second_key = "second_bottom"
+def get_point_position(point, position_map):
+    if not isinstance(point, dict):
+        return None
 
     try:
-        first_point = points[first_key]
-        second_point = points[second_key]
-        neckline = points["neckline"]
-
-        first_index = int(first_point["index"])
-        first_price = float(first_point["price"])
-
-        second_index = int(second_point["index"])
-        second_price = float(second_point["price"])
-
-        neckline_index = int(neckline["index"])
-        neckline_price = float(neckline["price"])
-
+        source_index = int(point["index"])
     except (KeyError, TypeError, ValueError):
+        return None
+
+    return position_map.get(source_index)
+
+
+def get_point_price(point):
+    if not isinstance(point, dict):
+        return None
+
+    try:
+        price = float(point["price"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    if not np.isfinite(price):
+        return None
+
+    return price
+
+
+def draw_horizontal_level(
+    ax,
+    data,
+    position_map,
+    level,
+    start_index=None,
+    end_index=None,
+    linewidth=1.8,
+    linestyle=(0, (5, 3)),
+):
+    try:
+        level = float(level)
+    except (TypeError, ValueError):
         return False
 
-    first_position = position_map.get(first_index)
-    second_position = position_map.get(second_index)
-    neckline_position = position_map.get(neckline_index)
-
-    if (
-        first_position is None
-        or second_position is None
-        or neckline_position is None
-    ):
+    if not np.isfinite(level):
         return False
 
-    if first_position >= second_position:
-        return False
+    last_position = len(data) - 1
 
-    # وصل القمتين أو القاعين
-    ax.plot(
-        [first_position, second_position],
-        [first_price, second_price],
-        color=BLACK,
-        linewidth=1.5,
-        zorder=7
+    if start_index is None:
+        start_position = max(0, last_position - 20)
+    else:
+        start_position = position_map.get(
+            int(start_index),
+            0
+        )
+
+    if end_index is None:
+        end_position = last_position
+    else:
+        end_position = position_map.get(
+            int(end_index),
+            last_position
+        )
+
+    start_position = max(
+        0,
+        min(start_position, last_position)
     )
 
-    # خط العنق
-    right_position = len(data) - 1
+    end_position = max(
+        0,
+        min(end_position, last_position)
+    )
+
+    if start_position > end_position:
+        start_position, end_position = (
+            end_position,
+            start_position
+        )
 
     ax.plot(
-        [first_position, right_position],
-        [neckline_price, neckline_price],
+        [start_position, end_position],
+        [level, level],
         color=BLACK,
-        linewidth=1.8,
-        linestyle=(0, (5, 3)),
+        linewidth=linewidth,
+        linestyle=linestyle,
         zorder=7
     )
 
     return True
 
 
+def draw_price_line(
+    ax,
+    data,
+    position_map,
+    first_point,
+    second_point,
+    linewidth=1.8,
+    linestyle="-",
+):
+    first_position = get_point_position(
+        first_point,
+        position_map
+    )
+
+    second_position = get_point_position(
+        second_point,
+        position_map
+    )
+
+    first_price = get_point_price(first_point)
+    second_price = get_point_price(second_point)
+
+    if (
+        first_price is None
+        or second_price is None
+        or first_position is None
+        or second_position is None
+    ):
+        return False
+
+    if first_position == second_position:
+        return False
+
+    ax.plot(
+        [first_position, second_position],
+        [first_price, second_price],
+        color=BLACK,
+        linewidth=linewidth,
+        linestyle=linestyle,
+        zorder=7
+    )
+
+    return True
+
+
+def draw_projected_line(
+    ax,
+    data,
+    position_map,
+    first_point,
+    second_point,
+):
+    if not isinstance(first_point, dict):
+        return False
+
+    if not isinstance(second_point, dict):
+        return False
+
+    try:
+        first_index = int(first_point["index"])
+        second_index = int(second_point["index"])
+        first_price = float(first_point["price"])
+        second_price = float(second_point["price"])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+    if second_index == first_index:
+        return False
+
+    if not all(np.isfinite(v) for v in (
+        first_price,
+        second_price,
+    )):
+        return False
+
+    visible_start = int(
+        data["_source_position"].iloc[0]
+    )
+
+    visible_end = int(
+        data["_source_position"].iloc[-1]
+    )
+
+    if second_index < visible_start:
+        return False
+
+    slope = (
+        second_price - first_price
+    ) / (second_index - first_index)
+
+    clipped_start = max(
+        first_index,
+        visible_start
+    )
+
+    clipped_end = min(
+        second_index,
+        visible_end
+    )
+
+    if clipped_start > clipped_end:
+        return False
+
+    start_price = (
+        first_price
+        + slope * (clipped_start - first_index)
+    )
+
+    end_price = (
+        first_price
+        + slope * (clipped_end - first_index)
+    )
+
+    start_position = position_map.get(clipped_start)
+    end_position = position_map.get(clipped_end)
+
+    if start_position is None or end_position is None:
+        return False
+
+    ax.plot(
+        [start_position, end_position],
+        [start_price, end_price],
+        color=BLACK,
+        linewidth=1.8,
+        zorder=7
+    )
+
+    return True
+
+
+def draw_classic_event(ax, data, position_map, pattern, event_type):
+    points = pattern.get("points", {})
+
+    if not isinstance(points, dict):
+        return False
+
+    event_type = str(event_type).upper()
+
+    if event_type == "DOUBLE_TOP":
+        first_key = "first_peak"
+        second_key = "second_peak"
+
+        try:
+            first_point = points[first_key]
+            second_point = points[second_key]
+            neckline = points["neckline"]
+        except KeyError:
+            return False
+
+        first_position = get_point_position(
+            first_point,
+            position_map
+        )
+
+        second_position = get_point_position(
+            second_point,
+            position_map
+        )
+
+        first_price = get_point_price(first_point)
+        second_price = get_point_price(second_point)
+        neckline_price = get_point_price(neckline)
+
+        if (
+            first_position is None
+            or second_position is None
+            or first_price is None
+            or second_price is None
+            or neckline_price is None
+            or first_position >= second_position
+        ):
+            return False
+
+        ax.plot(
+            [first_position, second_position],
+            [first_price, second_price],
+            color=BLACK,
+            linewidth=1.5,
+            zorder=7
+        )
+
+        return draw_horizontal_level(
+            ax,
+            data,
+            position_map,
+            neckline_price,
+            start_index=first_point["index"],
+        )
+
+    if event_type == "DOUBLE_BOTTOM":
+        first_key = "first_bottom"
+        second_key = "second_bottom"
+
+        try:
+            first_point = points[first_key]
+            second_point = points[second_key]
+            neckline = points["neckline"]
+        except KeyError:
+            return False
+
+        first_position = get_point_position(
+            first_point,
+            position_map
+        )
+
+        second_position = get_point_position(
+            second_point,
+            position_map
+        )
+
+        first_price = get_point_price(first_point)
+        second_price = get_point_price(second_point)
+        neckline_price = get_point_price(neckline)
+
+        if (
+            first_position is None
+            or second_position is None
+            or first_price is None
+            or second_price is None
+            or neckline_price is None
+            or first_position >= second_position
+        ):
+            return False
+
+        ax.plot(
+            [first_position, second_position],
+            [first_price, second_price],
+            color=BLACK,
+            linewidth=1.5,
+            zorder=7
+        )
+
+        return draw_horizontal_level(
+            ax,
+            data,
+            position_map,
+            neckline_price,
+            start_index=first_point["index"],
+        )
+
+    if event_type in {
+        "RECTANGLE",
+        "RECTANGLE_BREAKOUT",
+        "RECTANGLE_BREAKDOWN",
+    }:
+        try:
+            resistance = points["resistance"]
+            support = points["support"]
+
+            resistance_start = resistance["start"]
+            resistance_end = resistance["end"]
+
+            support_start = support["start"]
+            support_end = support["end"]
+
+        except (KeyError, TypeError):
+            return False
+
+        top_drawn = draw_horizontal_level(
+            ax,
+            data,
+            position_map,
+            get_point_price(resistance_end),
+            start_index=resistance_start.get("index"),
+            end_index=resistance_end.get("index"),
+            linestyle="-",
+        )
+
+        bottom_drawn = draw_horizontal_level(
+            ax,
+            data,
+            position_map,
+            get_point_price(support_end),
+            start_index=support_start.get("index"),
+            end_index=support_end.get("index"),
+            linestyle="-",
+        )
+
+        return top_drawn or bottom_drawn
+
+    if event_type in {
+        "ASCENDING_TRIANGLE",
+        "DESCENDING_TRIANGLE",
+        "SYMMETRICAL_TRIANGLE",
+        "TRIANGLE",
+    }:
+        try:
+            upper_start = points["upper_start"]
+            upper_end = points["upper_end"]
+            lower_start = points["lower_start"]
+            lower_end = points["lower_end"]
+        except KeyError:
+            return False
+
+        upper_drawn = draw_projected_line(
+            ax,
+            data,
+            position_map,
+            upper_start,
+            upper_end,
+        )
+
+        lower_drawn = draw_projected_line(
+            ax,
+            data,
+            position_map,
+            lower_start,
+            lower_end,
+        )
+
+        return upper_drawn or lower_drawn
+
+    if event_type in {"UPTREND", "DOWNTREND"}:
+        try:
+            start_point = points["start"]
+            end_point = points["end"]
+        except KeyError:
+            return False
+
+        return draw_projected_line(
+            ax,
+            data,
+            position_map,
+            start_point,
+            end_point,
+        )
+
+    return False
+
+
 def draw_breakout_event(ax, data, alert):
     try:
         level = float(alert["level"])
-        event_type = alert["event_type"]
+        event_type = str(alert["event_type"]).upper()
     except (KeyError, TypeError, ValueError):
         return False
 
@@ -296,6 +672,71 @@ def draw_breakout_event(ax, data, alert):
     return True
 
 
+def normalize_event_type(alert):
+    event_type = str(
+        alert.get("event_type", "")
+    ).upper().strip()
+
+    pattern_name = str(
+        alert.get("pattern", "")
+    ).upper().strip()
+
+    candidates = {
+        event_type,
+        pattern_name,
+        event_type.replace(" ", "_"),
+        pattern_name.replace(" ", "_"),
+    }
+
+    aliases = {
+        "DOUBLE TOP": "DOUBLE_TOP",
+        "DOUBLE BOTTOM": "DOUBLE_BOTTOM",
+        "RECTANGLE": "RECTANGLE",
+        "ASCENDING TRIANGLE": "ASCENDING_TRIANGLE",
+        "DESCENDING TRIANGLE": "DESCENDING_TRIANGLE",
+        "SYMMETRICAL TRIANGLE": "SYMMETRICAL_TRIANGLE",
+        "UPTREND": "UPTREND",
+        "DOWNTREND": "DOWNTREND",
+    }
+
+    for candidate in candidates:
+        if candidate in aliases:
+            return aliases[candidate]
+
+    for candidate in candidates:
+        if candidate in EVENT_NAMES:
+            return candidate
+
+    if "DOUBLE_TOP" in event_type:
+        return "DOUBLE_TOP"
+
+    if "DOUBLE_BOTTOM" in event_type:
+        return "DOUBLE_BOTTOM"
+
+    if "RECTANGLE" in event_type:
+        return "RECTANGLE"
+
+    if "ASCENDING_TRIANGLE" in event_type:
+        return "ASCENDING_TRIANGLE"
+
+    if "DESCENDING_TRIANGLE" in event_type:
+        return "DESCENDING_TRIANGLE"
+
+    if "SYMMETRICAL_TRIANGLE" in event_type:
+        return "SYMMETRICAL_TRIANGLE"
+
+    if "TRIANGLE" in event_type:
+        return "TRIANGLE"
+
+    if "UPTREND" in event_type:
+        return "UPTREND"
+
+    if "DOWNTREND" in event_type:
+        return "DOWNTREND"
+
+    return event_type
+
+
 def draw_event(ax, df, data, position_map, analysis):
     if not isinstance(analysis, dict):
         return
@@ -305,21 +746,9 @@ def draw_event(ax, df, data, position_map, analysis):
     if not isinstance(alert, dict):
         return
 
-    event_type = alert.get("event_type")
+    event_type = normalize_event_type(alert)
 
-    if event_type in {"DOUBLE_TOP", "DOUBLE_BOTTOM"}:
-        pattern = find_classic_pattern(df, event_type)
-
-        if pattern is not None:
-            draw_classic_event(
-                ax,
-                data,
-                position_map,
-                pattern,
-                event_type
-            )
-
-    elif event_type in {
+    if event_type in {
         "BULLISH_BREAKOUT",
         "BEARISH_BREAKDOWN",
     }:
@@ -328,6 +757,51 @@ def draw_event(ax, df, data, position_map, analysis):
             data,
             alert
         )
+        return
+
+    supported_patterns = {
+        "DOUBLE_TOP",
+        "DOUBLE_BOTTOM",
+        "RECTANGLE",
+        "RECTANGLE_BREAKOUT",
+        "RECTANGLE_BREAKDOWN",
+        "ASCENDING_TRIANGLE",
+        "DESCENDING_TRIANGLE",
+        "SYMMETRICAL_TRIANGLE",
+        "TRIANGLE",
+        "UPTREND",
+        "DOWNTREND",
+    }
+
+    if event_type not in supported_patterns:
+        return
+
+    points = alert.get("points")
+
+    pattern = None
+
+    if isinstance(points, dict) and points:
+        pattern = {
+            "pattern": alert.get("pattern", ""),
+            "points": points,
+        }
+
+    else:
+        pattern = find_classic_pattern(
+            df,
+            event_type
+        )
+
+    if pattern is None:
+        return
+
+    draw_classic_event(
+        ax,
+        data,
+        position_map,
+        pattern,
+        event_type
+    )
 
 
 def format_price_axes(ax):
