@@ -1,3 +1,4 @@
+
 import json
 import logging
 
@@ -63,7 +64,6 @@ def save_market_state(market, data):
     )
 
     state_file = STATE_FILES[market]
-
     temporary_file = state_file.with_suffix(".tmp")
 
     try:
@@ -97,12 +97,30 @@ def save_market_state(market, data):
 def build_alert_key(
     symbol,
     timeframe,
-    direction
+    direction,
+    event_type="GENERAL",
+    level=None,
+    event_id=None
 ):
+    normalized_level = (
+        "NONE"
+        if level is None
+        else format(float(level), ".8f")
+    )
+
+    normalized_event_id = (
+        "NONE"
+        if event_id is None
+        else str(event_id).strip()
+    )
+
     return "|".join([
         str(symbol).strip().upper(),
         str(timeframe).strip().lower(),
         str(direction).strip().upper(),
+        str(event_type).strip().upper(),
+        normalized_level,
+        normalized_event_id,
     ])
 
 
@@ -111,14 +129,20 @@ def is_duplicate_alert(
     symbol,
     timeframe,
     direction,
-    cooldown_hours=DEFAULT_COOLDOWN_HOURS
+    cooldown_hours=DEFAULT_COOLDOWN_HOURS,
+    event_type="GENERAL",
+    level=None,
+    event_id=None
 ):
     state = load_market_state(market)
 
     key = build_alert_key(
-        symbol,
-        timeframe,
-        direction
+        symbol=symbol,
+        timeframe=timeframe,
+        direction=direction,
+        event_type=event_type,
+        level=level,
+        event_id=event_id,
     )
 
     timestamp = state.get(key)
@@ -154,14 +178,20 @@ def record_sent_alert(
     market,
     symbol,
     timeframe,
-    direction
+    direction,
+    event_type="GENERAL",
+    level=None,
+    event_id=None
 ):
     state = load_market_state(market)
 
     key = build_alert_key(
-        symbol,
-        timeframe,
-        direction
+        symbol=symbol,
+        timeframe=timeframe,
+        direction=direction,
+        event_type=event_type,
+        level=level,
+        event_id=event_id,
     )
 
     state[key] = datetime.now(
