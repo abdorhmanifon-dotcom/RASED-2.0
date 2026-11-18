@@ -1,0 +1,77 @@
+
+name: Market Cap Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  market-cap-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install yfinance pandas numpy
+
+      - name: Test market cap ranking
+        run: |
+          python - <<'PY'
+          from symbols import SAUDI_SYMBOLS, US_SYMBOLS
+          from symbols.market_cap import (
+              rank_by_market_cap,
+              select_us_by_sector,
+          )
+
+          print("\n========== SAUDI MARKET CAP ==========")
+          saudi = rank_by_market_cap(SAUDI_SYMBOLS)
+          print(f"Successful symbols: {len(saudi)} / {len(SAUDI_SYMBOLS)}")
+
+          for item in saudi:
+              print(
+                  item["symbol"],
+                  item["name"],
+                  item["market_cap"],
+                  item["sector"],
+                  item["industry"],
+              )
+
+          print("\n========== US MARKET CAP ==========")
+          us = rank_by_market_cap(US_SYMBOLS)
+          print(f"Successful symbols: {len(us)} / {len(US_SYMBOLS)}")
+
+          for item in us:
+              print(
+                  item["symbol"],
+                  item["name"],
+                  item["market_cap"],
+                  item["sector"],
+                  item["industry"],
+              )
+
+          print("\n========== US SECTOR SELECTION ==========")
+          selected = select_us_by_sector(US_SYMBOLS)
+
+          print(f"Selected: {len(selected)}")
+
+          sector_counts = {}
+          for item in selected:
+              sector = item["sector"]
+              sector_counts[sector] = sector_counts.get(sector, 0) + 1
+              print(item["symbol"], sector, item["industry"])
+
+          print("\nSector counts:")
+          for sector, count in sorted(sector_counts.items()):
+              print(sector, count)
+              assert count <= 3, f"Sector limit exceeded: {sector}"
+
+          print("\nMARKET CAP TEST COMPLETED")
+          PY
