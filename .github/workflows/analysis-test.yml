@@ -36,3 +36,7 @@ jobs:
       - name: Run MTF Level Memory test
         run: |
           PYTHONPATH=. python tests/test_mtf_level_memory.py
+
+      - name: Run MTF Edge Cases test
+        run: |
+          PYTHONPATH=. python tests/test_mtf_edge_cases.py
