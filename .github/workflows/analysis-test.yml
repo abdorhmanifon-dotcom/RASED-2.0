@@ -44,3 +44,7 @@ jobs:
       - name: Run Level Memory Updates test
         run: |
           PYTHONPATH=. python tests/test_level_memory_updates.py
+
+      - name: Run Level Lifecycle test
+        run: |
+          PYTHONPATH=. python tests/test_level_lifecycle.py
