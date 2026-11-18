@@ -4,6 +4,19 @@ import os
 import sys
 from datetime import datetime, timezone
 
+from engines.classic import scan_classic_patterns
+from engines.indicators import get_indicator_signals
+from engines.volume import get_volume_signals
+from engines.breakout import (
+    get_breakout_signals,
+    get_breakout_details,
+)
+from engines.structure import (
+    get_structure_signals,
+    get_structure_details,
+)
+from engines.scoring import calculate_signal_score
+
 from config import MARKET_CONFIGS
 
 from core.alerts import collect_market_alerts
@@ -30,10 +43,133 @@ def setup_logging():
     )
 
 
+def directional_result(signals, bullish, bearish, confidence=75):
+    bullish_count = sum(signal in bullish for signal in signals)
+    bearish_count = sum(signal in bearish for signal in signals)
+
+    if bullish_count > bearish_count:
+        return {
+            "direction": "BULLISH",
+            "confidence": confidence
+        }
+
+    if bearish_count > bullish_count:
+        return {
+            "direction": "BEARISH",
+            "confidence": confidence
+        }
+
+    return None
+
+
 def analyze_symbol(df):
+    engine_results = {}
+
+    classic_patterns = []
+    breakout_details = []
+    structure_details = []
+
+    try:
+        classic_patterns = scan_classic_patterns(df)
+
+        if classic_patterns:
+            pattern = classic_patterns[-1]
+
+            engine_results["classic"] = {
+                "direction": (
+                    "BULLISH"
+                    if pattern["direction"] == "bullish"
+                    else "BEARISH"
+                ),
+                "confidence": pattern.get("confidence", 75)
+            }
+
+    except Exception:
+        logging.exception("Classic engine failed")
+
+    try:
+        signals = get_indicator_signals(df)
+
+        result = directional_result(
+            signals,
+            {
+                "RSI_OVERSOLD",
+                "MACD_BULLISH_CROSS",
+                "EMA_BULLISH_TREND",
+            },
+            {
+                "RSI_OVERBOUGHT",
+                "MACD_BEARISH_CROSS",
+                "EMA_BEARISH_TREND",
+            }
+        )
+
+        if result:
+            engine_results["indicators"] = result
+
+    except Exception:
+        logging.exception("Indicators engine failed")
+
+    try:
+        signals = get_volume_signals(df)
+
+        result = directional_result(
+            signals,
+            {"BUYING_PRESSURE"},
+            {"SELLING_PRESSURE"}
+        )
+
+        if result:
+            engine_results["volume"] = result
+
+    except Exception:
+        logging.exception("Volume engine failed")
+
+    try:
+        signals = get_breakout_signals(df)
+
+        result = directional_result(
+            signals,
+            {"BULLISH_BREAKOUT"},
+            {"BEARISH_BREAKDOWN"}
+        )
+
+        if result:
+            engine_results["breakout"] = result
+
+        breakout_details = get_breakout_details(df)
+
+    except Exception:
+        logging.exception("Breakout engine failed")
+
+    try:
+        signals = get_structure_signals(df)
+
+        result = directional_result(
+            signals,
+            {"BOS_BULLISH", "CHOCH_BULLISH"},
+            {"BOS_BEARISH", "CHOCH_BEARISH"}
+        )
+
+        if result:
+            engine_results["structure"] = result
+
+        structure_details = get_structure_details(df)
+
+    except Exception:
+        logging.exception("Structure engine failed")
+
+    score = calculate_signal_score(engine_results)
+
+    engine_results["visuals"] = {
+        "classic_patterns": classic_patterns,
+        "breakout_events": breakout_details,
+        "structure_events": structure_details,
+    }
+
     return {
-        "engines": {},
-        "analysis": {},
+        "engines": engine_results,
+        "analysis": score,
     }
 
 
@@ -50,10 +186,7 @@ def run_market_scans():
 
     for market, scanner in scanners.items():
         try:
-            logging.info(
-                "Starting %s market scanner",
-                market
-            )
+            logging.info("Starting %s market scanner", market)
 
             results = scanner()
             market_results[market] = results
@@ -65,11 +198,7 @@ def run_market_scans():
             )
 
         except Exception:
-            logging.exception(
-                "%s market scanner failed",
-                market
-            )
-
+            logging.exception("%s market scanner failed")
             market_results[market] = {}
 
     return market_results
@@ -262,7 +391,6 @@ def process_market_alerts(market_results):
                     timeframe,
                     event_type
                 )
-
                 continue
 
             sent = deliver_alert(
@@ -279,7 +407,6 @@ def process_market_alerts(market_results):
                     symbol,
                     timeframe
                 )
-
                 continue
 
             saved = record_sent_alert(
@@ -347,16 +474,11 @@ def main():
             len(market_results)
         )
 
-    logging.info(
-        "Alerts Sent: %s",
-        alert_summary["sent"]
-    )
-
+    logging.info("Alerts Sent: %s", alert_summary["sent"])
     logging.info(
         "Duplicates Skipped: %s",
         alert_summary["duplicates"]
     )
-
     logging.info(
         "Delivery Failures: %s",
         alert_summary["failed"]
