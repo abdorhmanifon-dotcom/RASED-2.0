@@ -5,10 +5,10 @@ import pandas as pd
 from engines.pivots import detect_pivots
 
 
-DEFAULT_WINDOW = 3
+DEFAULT_WINDOW = None
 DEFAULT_TOLERANCE = 0.03
 
-MIN_PIVOT_DISTANCE = 5
+MIN_PIVOT_DISTANCE = 3
 MAX_PATTERN_AGE = 60
 MAX_TRIANGLE_PROJECTION = 4.0
 MIN_PATTERN_BARS = 10
@@ -77,25 +77,38 @@ def calculate_atr(df, period=14):
     )
 
 
-def get_pivot_candidates(df, window=DEFAULT_WINDOW, timeframe="1h"):
+def get_pivot_candidates(
+    df,
+    window=DEFAULT_WINDOW,
+    timeframe="1h",
+):
     normalized = _normalize_columns(df)
 
     if not validate_data(normalized):
         return []
 
-    result = detect_pivots(
-        normalized.rename(
-            columns={
-                "high": "High",
-                "low": "Low",
-                "close": "Close",
-            }
-        ),
-        timeframe=timeframe,
-        left=window,
-        right=window,
-        include_minor=True,
+    pivot_data = normalized.rename(
+        columns={
+            "high": "High",
+            "low": "Low",
+            "close": "Close",
+        }
     )
+
+    if window is None:
+        result = detect_pivots(
+            pivot_data,
+            timeframe=timeframe,
+            include_minor=True,
+        )
+    else:
+        result = detect_pivots(
+            pivot_data,
+            timeframe=timeframe,
+            left=window,
+            right=window,
+            include_minor=True,
+        )
 
     return [
         {
@@ -126,8 +139,17 @@ def clean_pivots(
         if point.get("type") not in {"HIGH", "LOW"}:
             continue
 
-        if not np.isfinite(float(point.get("price", np.nan))):
+        try:
+            price = float(point.get("price", np.nan))
+            index = int(point.get("index"))
+        except (TypeError, ValueError):
             continue
+
+        if not np.isfinite(price):
+            continue
+
+        point["price"] = price
+        point["index"] = index
 
         if not cleaned:
             cleaned.append(point)
