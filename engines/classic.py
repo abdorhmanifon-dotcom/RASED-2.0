@@ -524,7 +524,6 @@ def detect_double_top(
         if len(df) - 1 - second_index > MAX_PATTERN_AGE:
             continue
 
-        # أي قمة أحدث تعني أن النموذج السابق لم يعد هو الامتداد الحالي.
         if _has_later_same_type(sequence, second_index, "HIGH"):
             continue
 
@@ -547,7 +546,6 @@ def detect_double_top(
         if abs(first_high - second_high) > allowed_difference:
             continue
 
-        # لا نقبل وجود قمة أعلى بين القمتين.
         highest_between = _raw_extreme(
             highs, first_index, second_index, "max"
         )
@@ -566,7 +564,6 @@ def detect_double_top(
         ):
             continue
 
-        # النك لاين هو أدنى سعر فعلي بين القمتين، وليس Pivot منتقى فقط.
         neckline_data = _raw_extreme(
             lows, first_index, second_index, "min"
         )
@@ -648,7 +645,6 @@ def detect_double_bottom(
         if len(df) - 1 - second_index > MAX_PATTERN_AGE:
             continue
 
-        # أي قاع أحدث يعني أن النموذج السابق لم يعد هو الامتداد الحالي.
         if _has_later_same_type(sequence, second_index, "LOW"):
             continue
 
@@ -671,7 +667,6 @@ def detect_double_bottom(
         if abs(first_low - second_low) > allowed_difference:
             continue
 
-        # لا نقبل وجود قاع أدنى بين القاعين.
         lowest_between = _raw_extreme(
             lows, first_index, second_index, "min"
         )
@@ -690,7 +685,6 @@ def detect_double_bottom(
         ):
             continue
 
-        # النك لاين هو أعلى سعر فعلي بين القاعين.
         neckline_data = _raw_extreme(
             highs, first_index, second_index, "max"
         )
@@ -768,7 +762,6 @@ def _find_price_cluster(points, tolerance):
 def _find_rectangle_sequence(sequence, tolerance, min_touches):
     best = None
 
-    # كل مرشح هو امتداد متصل ينتهي بآخر Pivot متاح.
     for start in range(len(sequence)):
         segment = sequence[start:]
 
@@ -872,7 +865,6 @@ def detect_rectangle(
     if latest_index - start_index < MIN_PATTERN_BARS:
         return None
 
-    # لا نسمح بتجاهل Pivot خارج نطاق المستطيل.
     if any(
         abs(point["price"] - resistance) > tolerance
         for point in highs
@@ -956,9 +948,15 @@ def _three_point_line_is_valid(points, tolerance):
 
 def _all_pivots_fit_line(points, first, last, tolerance):
     for point in points:
-        expected = _line_value(first, last, point["index"])
+        if isinstance(point, dict):
+            index = point["index"]
+            price = point["price"]
+        else:
+            index, price = point[0], point[1]
 
-        if abs(point["price"] - expected) > tolerance:
+        expected = _line_value(first, last, index)
+
+        if abs(float(price) - expected) > tolerance:
             return False
 
     return True
@@ -1016,7 +1014,6 @@ def detect_triangle(
     if len(sequence) < 6:
         return None
 
-    # آخر ست نقاط متتابعة فقط؛ لا انتقاء قمم وقيعان من أماكن متفرقة.
     segment = sequence[-6:]
 
     if any(
@@ -1095,7 +1092,6 @@ def detect_triangle(
     lower_first = low_values[0]
     lower_last = low_values[-1]
 
-    # فحص جميع القمم والقيعان الوسيطة، لا النقاط الثلاث فقط.
     if not _all_pivots_fit_line(
         high_values, upper_first, upper_last, tolerance
     ):
@@ -1166,7 +1162,6 @@ def detect_triangle(
     highs = df["high"].to_numpy(dtype=float)
     lows = df["low"].to_numpy(dtype=float)
 
-    # منع المثلث إذا اخترقت شمعة داخل حدوده قبل اكتمال النموذج.
     if not _triangle_lines_fit_candles(
         highs,
         lows,
