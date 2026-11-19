@@ -18,6 +18,8 @@ from symbols.metadata import get_stock_info
 WHITE = "#FFFFFF"
 BLACK = "#000000"
 DARK_BLUE = "#123B6D"
+BULLISH_GREEN = "#159B59"
+BEARISH_RED = "#D93025"
 LIGHT_GRAY = "#E5E5E5"
 FOOTER_GRAY = "#E0E0E0"
 
@@ -160,19 +162,16 @@ def draw_candles(ax, data):
 
         if high_volume:
             color = DARK_BLUE
-            edge_color = DARK_BLUE
         elif bullish:
-            color = WHITE
-            edge_color = BLACK
+            color = BULLISH_GREEN
         else:
-            color = BLACK
-            edge_color = BLACK
+            color = BEARISH_RED
 
         ax.vlines(
             position,
             low,
             high,
-            color=edge_color,
+            color=color,
             linewidth=1.15,
             zorder=3
         )
@@ -189,7 +188,7 @@ def draw_candles(ax, data):
                 0.68,
                 body_height,
                 facecolor=color,
-                edgecolor=edge_color,
+                edgecolor=color,
                 linewidth=0.9,
                 zorder=4
             )
