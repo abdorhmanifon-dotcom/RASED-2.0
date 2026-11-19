@@ -545,7 +545,10 @@ def collect_classic_alerts(
 
     latest_index = len(data) - 1
 
-    patterns = scan_classic_patterns(data)
+    patterns = scan_classic_patterns(
+        data,
+        timeframe=timeframe,
+    )
 
     for pattern in patterns:
         if not isinstance(pattern, dict):
