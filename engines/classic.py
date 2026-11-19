@@ -2,10 +2,10 @@
 import numpy as np
 import pandas as pd
 
+from engines.pivots import detect_pivots
 
-DEFAULT_ATR_LENGTH = 14
+
 DEFAULT_WINDOW = 3
-DEFAULT_MIN_SWING_ATR = 1.0
 DEFAULT_TOLERANCE = 0.03
 
 MIN_PIVOT_DISTANCE = 5
@@ -14,25 +14,46 @@ MAX_TRIANGLE_PROJECTION = 4.0
 MIN_PATTERN_BARS = 10
 
 
-def validate_data(df):
+def _normalize_columns(df):
+    if not isinstance(df, pd.DataFrame):
+        return None
+
+    rename = {}
+
+    for column in df.columns:
+        name = str(column).strip().lower()
+
+        if name in {"high", "low", "close"}:
+            rename[column] = name
+
+    normalized = df.rename(columns=rename).copy()
+
     required = {"high", "low", "close"}
 
-    if not isinstance(df, pd.DataFrame):
-        return False
+    if not required.issubset(normalized.columns):
+        return None
 
-    if not required.issubset(df.columns):
-        return False
+    return normalized
 
-    if len(df) < 30:
+
+def validate_data(df):
+    normalized = _normalize_columns(df)
+
+    if normalized is None or len(normalized) < 30:
         return False
 
     return True
 
 
-def calculate_atr(df, period=DEFAULT_ATR_LENGTH):
-    high = pd.to_numeric(df["high"], errors="coerce")
-    low = pd.to_numeric(df["low"], errors="coerce")
-    close = pd.to_numeric(df["close"], errors="coerce")
+def calculate_atr(df, period=14):
+    normalized = _normalize_columns(df)
+
+    if normalized is None:
+        return pd.Series(dtype=float)
+
+    high = pd.to_numeric(normalized["high"], errors="coerce")
+    low = pd.to_numeric(normalized["low"], errors="coerce")
+    close = pd.to_numeric(normalized["close"], errors="coerce")
 
     previous_close = close.shift(1)
 
@@ -51,105 +72,61 @@ def calculate_atr(df, period=DEFAULT_ATR_LENGTH):
         min_periods=period,
     ).mean()
 
-    fallback = true_range.expanding(
-        min_periods=1
-    ).mean()
-
-    return atr.fillna(fallback)
-
-
-def get_pivot_candidates(df, window=DEFAULT_WINDOW):
-    if not validate_data(df):
-        return []
-
-    window = max(2, int(window))
-
-    highs = pd.to_numeric(
-        df["high"],
-        errors="coerce",
-    ).to_numpy(dtype=float)
-
-    lows = pd.to_numeric(
-        df["low"],
-        errors="coerce",
-    ).to_numpy(dtype=float)
-
-    candidates = []
-
-    for i in range(window, len(df) - window):
-        high_window = highs[i - window:i + window + 1]
-        low_window = lows[i - window:i + window + 1]
-
-        if not np.all(np.isfinite(high_window)):
-            continue
-
-        if not np.all(np.isfinite(low_window)):
-            continue
-
-        current_high = highs[i]
-        current_low = lows[i]
-
-        is_high = (
-            current_high == np.max(high_window)
-            and np.sum(high_window == current_high) == 1
-        )
-
-        is_low = (
-            current_low == np.min(low_window)
-            and np.sum(low_window == current_low) == 1
-        )
-
-        timestamp = df.index[i]
-
-        if is_high:
-            candidates.append({
-                "index": i,
-                "timestamp": timestamp,
-                "price": float(current_high),
-                "type": "HIGH",
-                "confirmed": True,
-            })
-
-        if is_low:
-            candidates.append({
-                "index": i,
-                "timestamp": timestamp,
-                "price": float(current_low),
-                "type": "LOW",
-                "confirmed": True,
-            })
-
-    candidates.sort(
-        key=lambda point: (
-            point["index"],
-            0 if point["type"] == "HIGH" else 1,
-        )
+    return atr.fillna(
+        true_range.expanding(min_periods=1).mean()
     )
 
-    return candidates
+
+def get_pivot_candidates(df, window=DEFAULT_WINDOW, timeframe="1h"):
+    normalized = _normalize_columns(df)
+
+    if not validate_data(normalized):
+        return []
+
+    result = detect_pivots(
+        normalized.rename(
+            columns={
+                "high": "High",
+                "low": "Low",
+                "close": "Close",
+            }
+        ),
+        timeframe=timeframe,
+        left=window,
+        right=window,
+        include_minor=True,
+    )
+
+    return [
+        {
+            "index": int(point["index"]),
+            "timestamp": point["time"],
+            "price": float(point["price"]),
+            "type": point["type"],
+            "confirmed": True,
+            "confirmed_at": point["confirmed_at"],
+            "confirmation_index": int(point["confirmation_index"]),
+            "strength": point["strength"],
+            "swing_atr": point["swing_atr"],
+        }
+        for point in result["all"]
+    ]
 
 
 def clean_pivots(
     candidates,
-    atr,
-    min_swing_atr=DEFAULT_MIN_SWING_ATR,
+    atr=None,
+    min_swing_atr=None,
 ):
     cleaned = []
 
     for candidate in candidates:
         point = dict(candidate)
 
-        index = int(point["index"])
-        price = float(point["price"])
-        point_type = point["type"]
-
-        if point_type not in {"HIGH", "LOW"}:
+        if point.get("type") not in {"HIGH", "LOW"}:
             continue
 
-        if not np.isfinite(price):
-            continue
-
-        if index < 0 or index >= len(atr):
+        if not np.isfinite(float(point.get("price", np.nan))):
             continue
 
         if not cleaned:
@@ -158,35 +135,17 @@ def clean_pivots(
 
         previous = cleaned[-1]
 
-        # لا نسمح بتكرار نوع القمة أو القاع.
-        if point_type == previous["type"]:
-
-            # عند تكرار القمم نحتفظ بالأعلى.
-            if point_type == "HIGH":
-                if price > previous["price"]:
+        if point["type"] == previous["type"]:
+            if point["type"] == "HIGH":
+                if point["price"] > previous["price"]:
                     cleaned[-1] = point
-
-            # عند تكرار القيعان نحتفظ بالأدنى.
             else:
-                if price < previous["price"]:
+                if point["price"] < previous["price"]:
                     cleaned[-1] = point
 
             continue
 
-        distance = abs(
-            price - previous["price"]
-        )
-
-        current_atr = float(atr.iloc[index])
-
-        if not np.isfinite(current_atr) or current_atr <= 0:
-            current_atr = distance
-
-        required_distance = (
-            current_atr * min_swing_atr
-        )
-
-        if distance < required_distance:
+        if point["index"] - previous["index"] < MIN_PIVOT_DISTANCE:
             continue
 
         cleaned.append(point)
@@ -197,49 +156,30 @@ def clean_pivots(
 def get_clean_pivot_sequence(
     df,
     window=DEFAULT_WINDOW,
-    min_swing_atr=DEFAULT_MIN_SWING_ATR,
+    min_swing_atr=None,
+    timeframe="1h",
 ):
-    if not validate_data(df):
-        return []
-
-    atr = calculate_atr(df)
-
-    candidates = get_pivot_candidates(
+    return get_pivot_candidates(
         df,
-        window,
-    )
-
-    return clean_pivots(
-        candidates,
-        atr,
-        min_swing_atr,
+        window=window,
+        timeframe=timeframe,
     )
 
 
 def find_pivots(
     df,
     window=DEFAULT_WINDOW,
-    min_swing_atr=DEFAULT_MIN_SWING_ATR,
-    atr_length=DEFAULT_ATR_LENGTH,
+    min_swing_atr=None,
+    atr_length=14,
+    timeframe="1h",
 ):
-    if not validate_data(df):
-        return [], []
-
-    atr = calculate_atr(
-        df,
-        atr_length,
-    )
-
     candidates = get_pivot_candidates(
         df,
-        window,
+        window=window,
+        timeframe=timeframe,
     )
 
-    cleaned = clean_pivots(
-        candidates,
-        atr,
-        min_swing_atr,
-    )
+    cleaned = clean_pivots(candidates)
 
     pivot_highs = [
         (point["index"], point["price"])
@@ -280,9 +220,7 @@ def _build_pivot_sequence(pivot_highs, pivot_lows):
             "type": "LOW",
         })
 
-    sequence.sort(
-        key=lambda point: point["index"]
-    )
+    sequence.sort(key=lambda point: point["index"])
 
     cleaned = []
 
@@ -303,6 +241,9 @@ def _build_pivot_sequence(pivot_highs, pivot_lows):
 
             continue
 
+        if point["index"] - previous["index"] < MIN_PIVOT_DISTANCE:
+            continue
+
         cleaned.append(point)
 
     return cleaned
@@ -313,15 +254,11 @@ def _average_atr(atr, first_index, second_index):
     second_value = float(atr.iloc[second_index])
 
     values = [
-        value
-        for value in (first_value, second_value)
+        value for value in (first_value, second_value)
         if np.isfinite(value) and value > 0
     ]
 
-    if not values:
-        return 0.0
-
-    return float(np.mean(values))
+    return float(np.mean(values)) if values else 0.0
 
 
 def _equal_level_tolerance(
@@ -334,11 +271,9 @@ def _equal_level_tolerance(
     if average_atr <= 0:
         return percentage_limit
 
-    atr_limit = average_atr * 0.75
-
     return min(
         percentage_limit,
-        atr_limit,
+        average_atr * 0.75,
     )
 
 
@@ -346,18 +281,17 @@ def _latest_pattern(candidates):
     if not candidates:
         return None
 
-    return max(
-        candidates,
-        key=lambda pattern: (
-            pattern["points"].get(
-                "second_peak",
-                pattern["points"].get(
-                    "second_bottom",
-                    {},
-                ),
-            ).get("index", -1)
-        ),
-    )
+    def pattern_index(pattern):
+        points = pattern.get("points", {})
+
+        point = points.get(
+            "second_peak",
+            points.get("second_bottom", {}),
+        )
+
+        return point.get("index", -1)
+
+    return max(candidates, key=pattern_index)
 
 
 def detect_double_top(
@@ -366,16 +300,17 @@ def detect_double_top(
     pivot_lows=None,
     tolerance=DEFAULT_TOLERANCE,
 ):
-    if not validate_data(df):
+    normalized = _normalize_columns(df)
+
+    if not validate_data(normalized):
         return None
+
+    df = normalized
 
     if pivot_highs is None or pivot_lows is None:
         pivot_highs, pivot_lows = find_pivots(df)
 
-    sequence = _build_pivot_sequence(
-        pivot_highs,
-        pivot_lows,
-    )
+    sequence = _build_pivot_sequence(pivot_highs, pivot_lows)
 
     if len(sequence) < 3:
         return None
@@ -386,15 +321,10 @@ def detect_double_top(
     previous_close = float(df["close"].iloc[-2])
     current_close = float(df["close"].iloc[-1])
 
-    highs = pd.to_numeric(
-        df["high"],
-        errors="coerce",
-    ).to_numpy(dtype=float)
+    highs = df["high"].to_numpy(dtype=float)
 
     for i in range(len(sequence) - 2):
-        first = sequence[i]
-        middle = sequence[i + 1]
-        second = sequence[i + 2]
+        first, middle, second = sequence[i:i + 3]
 
         if (
             first["type"] != "HIGH"
@@ -413,18 +343,12 @@ def detect_double_top(
         if len(df) - second_index > MAX_PATTERN_AGE:
             continue
 
-        average_price = (
-            first["price"] + second["price"]
-        ) / 2
+        average_price = (first["price"] + second["price"]) / 2
 
         if average_price <= 0:
             continue
 
-        average_atr = _average_atr(
-            atr,
-            first_index,
-            second_index,
-        )
+        average_atr = _average_atr(atr, first_index, second_index)
 
         allowed_difference = _equal_level_tolerance(
             average_price,
@@ -432,71 +356,37 @@ def detect_double_top(
             tolerance,
         )
 
-        difference = abs(
-            first["price"] - second["price"]
-        )
-
-        if difference > allowed_difference:
+        if abs(first["price"] - second["price"]) > allowed_difference:
             continue
 
-        # القاع الوسيط يجب أن يكون عميقاً بما يكفي.
-        depth = (
-            min(first["price"], second["price"])
-            - middle["price"]
-        )
+        depth = min(first["price"], second["price"]) - middle["price"]
 
         if average_atr > 0 and depth < average_atr:
             continue
 
-        # لا نقبل قمة أعلى بين القمتين.
-        interval_highs = highs[
-            first_index:second_index + 1
-        ]
+        interval_highs = highs[first_index:second_index + 1]
 
         if not np.all(np.isfinite(interval_highs)):
             continue
 
-        highest_between = float(
-            np.max(interval_highs)
-        )
+        highest_between = float(np.max(interval_highs))
 
-        if highest_between > (
-            max(first["price"], second["price"])
-            + allowed_difference * 0.25
-        ):
+        if highest_between > max(first["price"], second["price"]) + allowed_difference * 0.25:
             continue
 
         neckline = float(middle["price"])
 
-        crossed = (
-            previous_close >= neckline
-            and current_close < neckline
-        )
-
-        status = (
-            "confirmed"
-            if crossed
-            else "forming"
-        )
+        crossed = previous_close >= neckline and current_close < neckline
 
         candidates.append({
             "pattern": "Double Top",
             "direction": "bearish",
-            "status": status,
+            "status": "confirmed" if crossed else "forming",
             "level": neckline,
             "points": {
-                "first_peak": make_point(
-                    first_index,
-                    first["price"],
-                ),
-                "neckline": make_point(
-                    middle_index,
-                    neckline,
-                ),
-                "second_peak": make_point(
-                    second_index,
-                    second["price"],
-                ),
+                "first_peak": make_point(first_index, first["price"]),
+                "neckline": make_point(middle_index, neckline),
+                "second_peak": make_point(second_index, second["price"]),
             },
         })
 
@@ -509,16 +399,17 @@ def detect_double_bottom(
     pivot_lows=None,
     tolerance=DEFAULT_TOLERANCE,
 ):
-    if not validate_data(df):
+    normalized = _normalize_columns(df)
+
+    if not validate_data(normalized):
         return None
+
+    df = normalized
 
     if pivot_highs is None or pivot_lows is None:
         pivot_highs, pivot_lows = find_pivots(df)
 
-    sequence = _build_pivot_sequence(
-        pivot_highs,
-        pivot_lows,
-    )
+    sequence = _build_pivot_sequence(pivot_highs, pivot_lows)
 
     if len(sequence) < 3:
         return None
@@ -529,15 +420,10 @@ def detect_double_bottom(
     previous_close = float(df["close"].iloc[-2])
     current_close = float(df["close"].iloc[-1])
 
-    lows = pd.to_numeric(
-        df["low"],
-        errors="coerce",
-    ).to_numpy(dtype=float)
+    lows = df["low"].to_numpy(dtype=float)
 
     for i in range(len(sequence) - 2):
-        first = sequence[i]
-        middle = sequence[i + 1]
-        second = sequence[i + 2]
+        first, middle, second = sequence[i:i + 3]
 
         if (
             first["type"] != "LOW"
@@ -556,18 +442,12 @@ def detect_double_bottom(
         if len(df) - second_index > MAX_PATTERN_AGE:
             continue
 
-        average_price = (
-            first["price"] + second["price"]
-        ) / 2
+        average_price = (first["price"] + second["price"]) / 2
 
         if average_price <= 0:
             continue
 
-        average_atr = _average_atr(
-            atr,
-            first_index,
-            second_index,
-        )
+        average_atr = _average_atr(atr, first_index, second_index)
 
         allowed_difference = _equal_level_tolerance(
             average_price,
@@ -575,70 +455,37 @@ def detect_double_bottom(
             tolerance,
         )
 
-        difference = abs(
-            first["price"] - second["price"]
-        )
-
-        if difference > allowed_difference:
+        if abs(first["price"] - second["price"]) > allowed_difference:
             continue
 
-        height = (
-            middle["price"]
-            - max(first["price"], second["price"])
-        )
+        height = middle["price"] - max(first["price"], second["price"])
 
         if average_atr > 0 and height < average_atr:
             continue
 
-        # لا نقبل قاعاً أدنى بين القاعين.
-        interval_lows = lows[
-            first_index:second_index + 1
-        ]
+        interval_lows = lows[first_index:second_index + 1]
 
         if not np.all(np.isfinite(interval_lows)):
             continue
 
-        lowest_between = float(
-            np.min(interval_lows)
-        )
+        lowest_between = float(np.min(interval_lows))
 
-        if lowest_between < (
-            min(first["price"], second["price"])
-            - allowed_difference * 0.25
-        ):
+        if lowest_between < min(first["price"], second["price"]) - allowed_difference * 0.25:
             continue
 
         neckline = float(middle["price"])
 
-        crossed = (
-            previous_close <= neckline
-            and current_close > neckline
-        )
-
-        status = (
-            "confirmed"
-            if crossed
-            else "forming"
-        )
+        crossed = previous_close <= neckline and current_close > neckline
 
         candidates.append({
             "pattern": "Double Bottom",
             "direction": "bullish",
-            "status": status,
+            "status": "confirmed" if crossed else "forming",
             "level": neckline,
             "points": {
-                "first_bottom": make_point(
-                    first_index,
-                    first["price"],
-                ),
-                "neckline": make_point(
-                    middle_index,
-                    neckline,
-                ),
-                "second_bottom": make_point(
-                    second_index,
-                    second["price"],
-                ),
+                "first_bottom": make_point(first_index, first["price"]),
+                "neckline": make_point(middle_index, neckline),
+                "second_bottom": make_point(second_index, second["price"]),
             },
         })
 
@@ -656,42 +503,26 @@ def _find_price_cluster(points, tolerance):
         center = float(candidate[1])
 
         cluster = [
-            point
-            for point in points
+            point for point in points
             if abs(float(point[1]) - center) <= tolerance
         ]
 
         if len(cluster) < len(best_cluster):
             continue
 
-        prices = [
-            float(point[1])
-            for point in cluster
-        ]
+        prices = [float(point[1]) for point in cluster]
+        dispersion = float(np.std(prices))
 
-        dispersion = float(
-            np.std(prices)
-        )
-
-        if (
-            len(cluster) > len(best_cluster)
-            or dispersion < best_dispersion
-        ):
+        if len(cluster) > len(best_cluster) or dispersion < best_dispersion:
             best_cluster = cluster
             best_dispersion = dispersion
 
-    unique = {}
+    unique = {
+        int(point[0]): (int(point[0]), float(point[1]))
+        for point in best_cluster
+    }
 
-    for point in best_cluster:
-        unique[int(point[0])] = (
-            int(point[0]),
-            float(point[1]),
-        )
-
-    return sorted(
-        unique.values(),
-        key=lambda point: point[0],
-    )
+    return sorted(unique.values(), key=lambda point: point[0])
 
 
 def detect_rectangle(
@@ -701,8 +532,12 @@ def detect_rectangle(
     atr_multiplier=0.60,
     min_touches=2,
 ):
-    if not validate_data(df):
+    normalized = _normalize_columns(df)
+
+    if not validate_data(normalized):
         return None
+
+    df = normalized
 
     if pivot_highs is None or pivot_lows is None:
         pivot_highs, pivot_lows = find_pivots(df)
@@ -716,59 +551,33 @@ def detect_rectangle(
     latest_index = len(df) - 1
 
     recent_highs = [
-        point
-        for point in pivot_highs
+        point for point in pivot_highs
         if latest_index - point[0] <= MAX_PATTERN_AGE
     ]
 
     recent_lows = [
-        point
-        for point in pivot_lows
+        point for point in pivot_lows
         if latest_index - point[0] <= MAX_PATTERN_AGE
     ]
 
-    if len(recent_highs) < min_touches:
-        return None
-
-    if len(recent_lows) < min_touches:
+    if len(recent_highs) < min_touches or len(recent_lows) < min_touches:
         return None
 
     tolerance = current_atr * atr_multiplier
 
-    high_touches = _find_price_cluster(
-        recent_highs,
-        tolerance,
-    )
+    high_touches = _find_price_cluster(recent_highs, tolerance)
+    low_touches = _find_price_cluster(recent_lows, tolerance)
 
-    low_touches = _find_price_cluster(
-        recent_lows,
-        tolerance,
-    )
-
-    if (
-        len(high_touches) < min_touches
-        or len(low_touches) < min_touches
-    ):
+    if len(high_touches) < min_touches or len(low_touches) < min_touches:
         return None
 
-    resistance = float(np.median([
-        point[1] for point in high_touches
-    ]))
+    resistance = float(np.median([point[1] for point in high_touches]))
+    support = float(np.median([point[1] for point in low_touches]))
 
-    support = float(np.median([
-        point[1] for point in low_touches
-    ]))
-
-    if resistance <= support:
+    if resistance <= support or resistance - support < current_atr * 2:
         return None
 
-    if resistance - support < current_atr * 2:
-        return None
-
-    all_touches = sorted(
-        high_touches + low_touches,
-        key=lambda point: point[0],
-    )
+    all_touches = sorted(high_touches + low_touches, key=lambda point: point[0])
 
     start_index = all_touches[0][0]
     end_index = all_touches[-1][0]
@@ -779,30 +588,15 @@ def detect_rectangle(
     previous_close = float(df["close"].iloc[-2])
     current_close = float(df["close"].iloc[-1])
 
-    crossed_up = (
-        previous_close <= resistance
-        and current_close > resistance
-    )
-
-    crossed_down = (
-        previous_close >= support
-        and current_close < support
-    )
+    crossed_up = previous_close <= resistance and current_close > resistance
+    crossed_down = previous_close >= support and current_close < support
 
     if crossed_up:
-        status = "confirmed"
-        direction = "bullish"
-        event_level = resistance
-
+        status, direction, event_level = "confirmed", "bullish", resistance
     elif crossed_down:
-        status = "confirmed"
-        direction = "bearish"
-        event_level = support
-
+        status, direction, event_level = "confirmed", "bearish", support
     else:
-        status = "forming"
-        direction = "neutral"
-        event_level = resistance
+        status, direction, event_level = "forming", "neutral", resistance
 
     return {
         "pattern": "Rectangle",
@@ -811,33 +605,15 @@ def detect_rectangle(
         "level": float(event_level),
         "points": {
             "resistance": {
-                "start": make_point(
-                    start_index,
-                    resistance,
-                ),
-                "end": make_point(
-                    latest_index,
-                    resistance,
-                ),
+                "start": make_point(start_index, resistance),
+                "end": make_point(latest_index, resistance),
             },
             "support": {
-                "start": make_point(
-                    start_index,
-                    support,
-                ),
-                "end": make_point(
-                    latest_index,
-                    support,
-                ),
+                "start": make_point(start_index, support),
+                "end": make_point(latest_index, support),
             },
-            "high_touches": [
-                make_point(i, p)
-                for i, p in high_touches
-            ],
-            "low_touches": [
-                make_point(i, p)
-                for i, p in low_touches
-            ],
+            "high_touches": [make_point(i, p) for i, p in high_touches],
+            "low_touches": [make_point(i, p) for i, p in low_touches],
         },
     }
 
@@ -848,21 +624,12 @@ def calculate_line_slope(first, second):
     if index_difference == 0:
         return 0.0
 
-    return (
-        second[1] - first[1]
-    ) / index_difference
+    return (second[1] - first[1]) / index_difference
 
 
 def _line_value(first, second, index):
-    slope = calculate_line_slope(
-        first,
-        second,
-    )
-
-    return (
-        first[1]
-        + slope * (index - first[0])
-    )
+    slope = calculate_line_slope(first, second)
+    return first[1] + slope * (index - first[0])
 
 
 def detect_triangle(
@@ -871,8 +638,12 @@ def detect_triangle(
     pivot_lows=None,
     atr_multiplier=0.60,
 ):
-    if not validate_data(df):
+    normalized = _normalize_columns(df)
+
+    if not validate_data(normalized):
         return None
+
+    df = normalized
 
     if pivot_highs is None or pivot_lows is None:
         pivot_highs, pivot_lows = find_pivots(df)
@@ -880,14 +651,12 @@ def detect_triangle(
     latest_index = len(df) - 1
 
     recent_highs = [
-        point
-        for point in pivot_highs
+        point for point in pivot_highs
         if latest_index - point[0] <= MAX_PATTERN_AGE
     ]
 
     recent_lows = [
-        point
-        for point in pivot_lows
+        point for point in pivot_lows
         if latest_index - point[0] <= MAX_PATTERN_AGE
     ]
 
@@ -916,71 +685,34 @@ def detect_triangle(
 
     if descending_highs and ascending_lows:
         pattern_name = "Symmetrical Triangle"
-
     elif flat_highs and ascending_lows:
         pattern_name = "Ascending Triangle"
-
     elif descending_highs and flat_lows:
         pattern_name = "Descending Triangle"
-
     else:
         return None
 
-    upper_first = highs[0]
-    upper_last = highs[-1]
+    upper_first, upper_last = highs[0], highs[-1]
+    lower_first, lower_last = lows[0], lows[-1]
 
-    lower_first = lows[0]
-    lower_last = lows[-1]
+    upper_slope = calculate_line_slope(upper_first, upper_last)
+    lower_slope = calculate_line_slope(lower_first, lower_last)
 
-    upper_slope = calculate_line_slope(
-        upper_first,
-        upper_last,
-    )
-
-    lower_slope = calculate_line_slope(
-        lower_first,
-        lower_last,
-    )
-
-    upper_level = _line_value(
-        upper_first,
-        upper_last,
-        latest_index,
-    )
-
-    lower_level = _line_value(
-        lower_first,
-        lower_last,
-        latest_index,
-    )
+    upper_level = _line_value(upper_first, upper_last, latest_index)
+    lower_level = _line_value(lower_first, lower_last, latest_index)
 
     if upper_level <= lower_level:
         return None
 
-    start_index = min(
-        upper_first[0],
-        lower_first[0],
-    )
+    start_index = min(upper_first[0], lower_first[0])
 
-    start_upper = _line_value(
-        upper_first,
-        upper_last,
-        start_index,
-    )
-
-    start_lower = _line_value(
-        lower_first,
-        lower_last,
-        start_index,
-    )
+    start_upper = _line_value(upper_first, upper_last, start_index)
+    start_lower = _line_value(lower_first, lower_last, start_index)
 
     initial_width = start_upper - start_lower
     current_width = upper_level - lower_level
 
-    if initial_width <= 0 or current_width <= 0:
-        return None
-
-    if current_width >= initial_width:
+    if initial_width <= 0 or current_width <= 0 or current_width >= initial_width:
         return None
 
     denominator = upper_slope - lower_slope
@@ -988,74 +720,36 @@ def detect_triangle(
     if abs(denominator) < 1e-12:
         return None
 
-    upper_intercept = (
-        upper_first[1]
-        - upper_slope * upper_first[0]
-    )
+    upper_intercept = upper_first[1] - upper_slope * upper_first[0]
+    lower_intercept = lower_first[1] - lower_slope * lower_first[0]
 
-    lower_intercept = (
-        lower_first[1]
-        - lower_slope * lower_first[0]
-    )
-
-    intersection_index = (
-        lower_intercept - upper_intercept
-    ) / denominator
+    intersection_index = (lower_intercept - upper_intercept) / denominator
 
     projection_limit = max(
         MIN_PATTERN_BARS,
-        (latest_index - start_index)
-        * MAX_TRIANGLE_PROJECTION,
+        (latest_index - start_index) * MAX_TRIANGLE_PROJECTION,
     )
 
-    if not (
-        latest_index
-        < intersection_index
-        <= latest_index + projection_limit
-    ):
+    if not latest_index < intersection_index <= latest_index + projection_limit:
         return None
 
     previous_index = latest_index - 1
 
-    previous_upper = _line_value(
-        upper_first,
-        upper_last,
-        previous_index,
-    )
-
-    previous_lower = _line_value(
-        lower_first,
-        lower_last,
-        previous_index,
-    )
+    previous_upper = _line_value(upper_first, upper_last, previous_index)
+    previous_lower = _line_value(lower_first, lower_last, previous_index)
 
     previous_close = float(df["close"].iloc[-2])
     current_close = float(df["close"].iloc[-1])
 
-    crossed_up = (
-        previous_close <= previous_upper
-        and current_close > upper_level
-    )
-
-    crossed_down = (
-        previous_close >= previous_lower
-        and current_close < lower_level
-    )
+    crossed_up = previous_close <= previous_upper and current_close > upper_level
+    crossed_down = previous_close >= previous_lower and current_close < lower_level
 
     if crossed_up:
-        status = "confirmed"
-        direction = "bullish"
-        event_level = upper_level
-
+        status, direction, event_level = "confirmed", "bullish", upper_level
     elif crossed_down:
-        status = "confirmed"
-        direction = "bearish"
-        event_level = lower_level
-
+        status, direction, event_level = "confirmed", "bearish", lower_level
     else:
-        status = "forming"
-        direction = "neutral"
-        event_level = upper_level
+        status, direction, event_level = "forming", "neutral", upper_level
 
     return {
         "pattern": pattern_name,
@@ -1063,30 +757,12 @@ def detect_triangle(
         "status": status,
         "level": float(event_level),
         "points": {
-            "upper_start": make_point(
-                upper_first[0],
-                upper_first[1],
-            ),
-            "upper_end": make_point(
-                latest_index,
-                upper_level,
-            ),
-            "lower_start": make_point(
-                lower_first[0],
-                lower_first[1],
-            ),
-            "lower_end": make_point(
-                latest_index,
-                lower_level,
-            ),
-            "upper_pivots": [
-                make_point(i, p)
-                for i, p in highs
-            ],
-            "lower_pivots": [
-                make_point(i, p)
-                for i, p in lows
-            ],
+            "upper_start": make_point(upper_first[0], upper_first[1]),
+            "upper_end": make_point(latest_index, upper_level),
+            "lower_start": make_point(lower_first[0], lower_first[1]),
+            "lower_end": make_point(latest_index, lower_level),
+            "upper_pivots": [make_point(i, p) for i, p in highs],
+            "lower_pivots": [make_point(i, p) for i, p in lows],
         },
     }
 
@@ -1096,8 +772,12 @@ def detect_trendlines(
     pivot_highs=None,
     pivot_lows=None,
 ):
-    if not validate_data(df):
+    normalized = _normalize_columns(df)
+
+    if not validate_data(normalized):
         return []
+
+    df = normalized
 
     if pivot_highs is None or pivot_lows is None:
         pivot_highs, pivot_lows = find_pivots(df)
@@ -1106,65 +786,35 @@ def detect_trendlines(
     latest_index = len(df) - 1
 
     recent_highs = [
-        point
-        for point in pivot_highs
+        point for point in pivot_highs
         if latest_index - point[0] <= MAX_PATTERN_AGE
     ]
 
     recent_lows = [
-        point
-        for point in pivot_lows
+        point for point in pivot_lows
         if latest_index - point[0] <= MAX_PATTERN_AGE
     ]
 
-    closes = pd.to_numeric(
-        df["close"],
-        errors="coerce",
-    ).to_numpy(dtype=float)
+    closes = df["close"].to_numpy(dtype=float)
 
     if len(recent_lows) >= 2:
         lows = recent_lows[-3:]
-
-        first = lows[0]
-        second = lows[-1]
+        first, second = lows[0], lows[-1]
 
         if second[1] > first[1]:
-            slope = calculate_line_slope(
-                first,
-                second,
-            )
+            slope = calculate_line_slope(first, second)
 
             if slope > 0:
-                projected = _line_value(
-                    first,
-                    second,
-                    latest_index,
+                projected = _line_value(first, second, latest_index)
+                previous_level = _line_value(first, second, latest_index - 1)
+
+                already_broken = any(
+                    closes[i] < _line_value(first, second, i)
+                    for i in range(second[0] + 1, latest_index)
                 )
-
-                previous_level = _line_value(
-                    first,
-                    second,
-                    latest_index - 1,
-                )
-
-                already_broken = False
-
-                for i in range(second[0] + 1, latest_index):
-                    line_price = _line_value(
-                        first,
-                        second,
-                        i,
-                    )
-
-                    if closes[i] < line_price:
-                        already_broken = True
-                        break
 
                 if not already_broken:
-                    crossed = (
-                        closes[-2] >= previous_level
-                        and closes[-1] < projected
-                    )
+                    crossed = closes[-2] >= previous_level and closes[-1] < projected
 
                     results.append({
                         "pattern": "Uptrend",
@@ -1172,60 +822,29 @@ def detect_trendlines(
                         "status": "confirmed" if crossed else "forming",
                         "level": float(projected),
                         "points": {
-                            "start": make_point(
-                                first[0],
-                                first[1],
-                            ),
-                            "end": make_point(
-                                latest_index,
-                                projected,
-                            ),
+                            "start": make_point(first[0], first[1]),
+                            "end": make_point(latest_index, projected),
                         },
                     })
 
     if len(recent_highs) >= 2:
         highs = recent_highs[-3:]
-
-        first = highs[0]
-        second = highs[-1]
+        first, second = highs[0], highs[-1]
 
         if second[1] < first[1]:
-            slope = calculate_line_slope(
-                first,
-                second,
-            )
+            slope = calculate_line_slope(first, second)
 
             if slope < 0:
-                projected = _line_value(
-                    first,
-                    second,
-                    latest_index,
+                projected = _line_value(first, second, latest_index)
+                previous_level = _line_value(first, second, latest_index - 1)
+
+                already_broken = any(
+                    closes[i] > _line_value(first, second, i)
+                    for i in range(second[0] + 1, latest_index)
                 )
-
-                previous_level = _line_value(
-                    first,
-                    second,
-                    latest_index - 1,
-                )
-
-                already_broken = False
-
-                for i in range(second[0] + 1, latest_index):
-                    line_price = _line_value(
-                        first,
-                        second,
-                        i,
-                    )
-
-                    if closes[i] > line_price:
-                        already_broken = True
-                        break
 
                 if not already_broken:
-                    crossed = (
-                        closes[-2] <= previous_level
-                        and closes[-1] > projected
-                    )
+                    crossed = closes[-2] <= previous_level and closes[-1] > projected
 
                     results.append({
                         "pattern": "Downtrend",
@@ -1233,14 +852,8 @@ def detect_trendlines(
                         "status": "confirmed" if crossed else "forming",
                         "level": float(projected),
                         "points": {
-                            "start": make_point(
-                                first[0],
-                                first[1],
-                            ),
-                            "end": make_point(
-                                latest_index,
-                                projected,
-                            ),
+                            "start": make_point(first[0], first[1]),
+                            "end": make_point(latest_index, projected),
                         },
                     })
 
@@ -1251,63 +864,47 @@ def scan_classic_patterns(
     df,
     window=DEFAULT_WINDOW,
     tolerance=DEFAULT_TOLERANCE,
-    min_swing_atr=DEFAULT_MIN_SWING_ATR,
+    min_swing_atr=None,
+    timeframe="1h",
 ):
-    if not validate_data(df):
+    normalized = _normalize_columns(df)
+
+    if not validate_data(normalized):
         return []
+
+    df = normalized
 
     pivot_highs, pivot_lows = find_pivots(
         df,
         window=window,
         min_swing_atr=min_swing_atr,
+        timeframe=timeframe,
     )
 
     patterns = []
 
-    double_top = detect_double_top(
-        df,
-        pivot_highs,
-        pivot_lows,
-        tolerance,
-    )
+    double_top = detect_double_top(df, pivot_highs, pivot_lows, tolerance)
 
     if double_top is not None:
         patterns.append(double_top)
 
-    double_bottom = detect_double_bottom(
-        df,
-        pivot_highs,
-        pivot_lows,
-        tolerance,
-    )
+    double_bottom = detect_double_bottom(df, pivot_highs, pivot_lows, tolerance)
 
     if double_bottom is not None:
         patterns.append(double_bottom)
 
-    rectangle = detect_rectangle(
-        df,
-        pivot_highs,
-        pivot_lows,
-    )
+    rectangle = detect_rectangle(df, pivot_highs, pivot_lows)
 
     if rectangle is not None:
         patterns.append(rectangle)
 
-    triangle = detect_triangle(
-        df,
-        pivot_highs,
-        pivot_lows,
-    )
+    triangle = detect_triangle(df, pivot_highs, pivot_lows)
 
     if triangle is not None:
         patterns.append(triangle)
 
     patterns.extend(
-        detect_trendlines(
-            df,
-            pivot_highs,
-            pivot_lows,
-        )
+        detect_trendlines(df, pivot_highs, pivot_lows)
     )
 
     return patterns
