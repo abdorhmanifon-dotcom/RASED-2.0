@@ -11,21 +11,23 @@ from matplotlib.patches import Rectangle
 from matplotlib.ticker import MaxNLocator, FuncFormatter
 
 from engines.classic import scan_classic_patterns
+from engines.pivots import detect_pivots
 from symbols.metadata import get_stock_info
 
 
 WHITE = "#FFFFFF"
 BLACK = "#000000"
-GREEN = "#159B59"
-RED = "#D93025"
+DARK_BLUE = "#123B6D"
 LIGHT_GRAY = "#E5E5E5"
 FOOTER_GRAY = "#E0E0E0"
-DARK_GRAY = "#333333"
 
 RIYADH_TIMEZONE = ZoneInfo("Asia/Riyadh")
 
 BRAND_FOOTER = "RASED 2.0"
 TELEGRAM_FOOTER = "Telegram: RASED 2.0"
+
+HIGH_VOLUME_MULTIPLIER = 1.5
+VOLUME_AVERAGE_LENGTH = 20
 
 EVENT_NAMES = {
     "DOUBLE_TOP": "نموذج قمة مزدوجة",
@@ -39,8 +41,8 @@ EVENT_NAMES = {
     "TRIANGLE": "نموذج مثلث",
     "UPTREND": "خط اتجاه صاعد",
     "DOWNTREND": "خط اتجاه هابط",
-    "BULLISH_BREAKOUT": "نموذج اختراق مقاومة",
-    "BEARISH_BREAKDOWN": "نموذج كسر دعم",
+    "BULLISH_BREAKOUT": "اختراق مقاومة",
+    "BEARISH_BREAKDOWN": "كسر دعم",
 }
 
 
@@ -132,7 +134,21 @@ def get_event_title(alert):
     )
 
 
+def get_high_volume_mask(data):
+    average_volume = data["volume"].rolling(
+        VOLUME_AVERAGE_LENGTH,
+        min_periods=VOLUME_AVERAGE_LENGTH
+    ).mean()
+
+    return (
+        average_volume.notna()
+        & (data["volume"] >= average_volume * HIGH_VOLUME_MULTIPLIER)
+    )
+
+
 def draw_candles(ax, data):
+    high_volume_mask = get_high_volume_mask(data)
+
     for position, (_, candle) in enumerate(data.iterrows()):
         opening = float(candle["open"])
         closing = float(candle["close"])
@@ -140,14 +156,24 @@ def draw_candles(ax, data):
         low = float(candle["low"])
 
         bullish = closing >= opening
-        color = GREEN if bullish else RED
+        high_volume = bool(high_volume_mask.iloc[position])
+
+        if high_volume:
+            color = DARK_BLUE
+            edge_color = DARK_BLUE
+        elif bullish:
+            color = WHITE
+            edge_color = BLACK
+        else:
+            color = BLACK
+            edge_color = BLACK
 
         ax.vlines(
             position,
             low,
             high,
-            color=color,
-            linewidth=1.25,
+            color=edge_color,
+            linewidth=1.15,
             zorder=3
         )
 
@@ -163,8 +189,8 @@ def draw_candles(ax, data):
                 0.68,
                 body_height,
                 facecolor=color,
-                edgecolor=color,
-                linewidth=0.8,
+                edgecolor=edge_color,
+                linewidth=0.9,
                 zorder=4
             )
         )
@@ -179,7 +205,7 @@ def build_position_map(data):
     }
 
 
-def find_classic_pattern(df, event_type):
+def find_classic_pattern(df, event_type, timeframe="1h"):
     expected_patterns = {
         "DOUBLE_TOP": {"Double Top"},
         "DOUBLE_BOTTOM": {"Double Bottom"},
@@ -206,7 +232,10 @@ def find_classic_pattern(df, event_type):
         return None
 
     try:
-        patterns = scan_classic_patterns(df)
+        patterns = scan_classic_patterns(
+            df,
+            timeframe=timeframe
+        )
 
         for pattern in reversed(patterns):
             if not isinstance(pattern, dict):
@@ -248,6 +277,70 @@ def get_point_price(point):
         return None
 
     return price
+
+
+def draw_confirmed_pivots(
+    ax,
+    df,
+    data,
+    position_map,
+    timeframe
+):
+    try:
+        result = detect_pivots(
+            df,
+            timeframe=timeframe,
+            include_minor=True
+        )
+    except Exception:
+        return
+
+    if not isinstance(result, dict):
+        return
+
+    pivots = result.get("all", [])
+
+    if not isinstance(pivots, list):
+        return
+
+    for pivot in pivots:
+        if not isinstance(pivot, dict):
+            continue
+
+        if str(pivot.get("strength", "")).upper() != "MAJOR":
+            continue
+
+        position = get_point_position(
+            pivot,
+            position_map
+        )
+
+        price = get_point_price(pivot)
+
+        if position is None or price is None:
+            continue
+
+        pivot_type = str(
+            pivot.get("type", "")
+        ).upper()
+
+        if pivot_type == "HIGH":
+            marker = "v"
+        elif pivot_type == "LOW":
+            marker = "^"
+        else:
+            continue
+
+        ax.scatter(
+            position,
+            price,
+            marker=marker,
+            s=27,
+            color=BLACK,
+            edgecolors=WHITE,
+            linewidths=0.45,
+            zorder=8
+        )
 
 
 def draw_horizontal_level(
@@ -453,12 +546,9 @@ def draw_classic_event(ax, data, position_map, pattern, event_type):
     event_type = str(event_type).upper()
 
     if event_type == "DOUBLE_TOP":
-        first_key = "first_peak"
-        second_key = "second_peak"
-
         try:
-            first_point = points[first_key]
-            second_point = points[second_key]
+            first_point = points["first_peak"]
+            second_point = points["second_peak"]
             neckline = points["neckline"]
         except KeyError:
             return False
@@ -504,12 +594,9 @@ def draw_classic_event(ax, data, position_map, pattern, event_type):
         )
 
     if event_type == "DOUBLE_BOTTOM":
-        first_key = "first_bottom"
-        second_key = "second_bottom"
-
         try:
-            first_point = points[first_key]
-            second_point = points[second_key]
+            first_point = points["first_bottom"]
+            second_point = points["second_bottom"]
             neckline = points["neckline"]
         except KeyError:
             return False
@@ -737,7 +824,14 @@ def normalize_event_type(alert):
     return event_type
 
 
-def draw_event(ax, df, data, position_map, analysis):
+def draw_event(
+    ax,
+    df,
+    data,
+    position_map,
+    analysis,
+    timeframe="1h"
+):
     if not isinstance(analysis, dict):
         return
 
@@ -785,11 +879,11 @@ def draw_event(ax, df, data, position_map, analysis):
             "pattern": alert.get("pattern", ""),
             "points": points,
         }
-
     else:
         pattern = find_classic_pattern(
             df,
-            event_type
+            event_type,
+            timeframe=timeframe
         )
 
     if pattern is None:
@@ -941,7 +1035,6 @@ def create_chart(
     if not isinstance(alert, dict):
         alert = {}
 
-    event_type = alert.get("event_type", "")
     event_title = get_event_title(alert)
 
     market = alert.get("market", "SA")
@@ -963,7 +1056,6 @@ def create_chart(
         facecolor=WHITE
     )
 
-    # عنوان النموذج
     figure.text(
         0.5,
         0.955,
@@ -975,7 +1067,6 @@ def create_chart(
         va="center"
     )
 
-    # بيانات السهم والتاريخ
     subtitle = (
         f"{event_date}    |    "
         f"{timeframe}    |    "
@@ -994,7 +1085,6 @@ def create_chart(
         va="center"
     )
 
-    # منطقة الشموع
     price_ax = figure.add_axes(
         [0.035, 0.145, 0.91, 0.705]
     )
@@ -1005,12 +1095,21 @@ def create_chart(
 
     position_map = build_position_map(data)
 
+    draw_confirmed_pivots(
+        price_ax,
+        df,
+        data,
+        position_map,
+        timeframe
+    )
+
     draw_event(
         price_ax,
         df,
         data,
         position_map,
-        analysis
+        analysis,
+        timeframe=timeframe
     )
 
     price_range = float(
@@ -1032,7 +1131,6 @@ def create_chart(
 
     format_price_axes(price_ax)
 
-    # التاريخ أسفل الشارت
     price_ax.xaxis.set_major_locator(
         MaxNLocator(9, integer=True)
     )
@@ -1065,7 +1163,6 @@ def create_chart(
 
     draw_current_price(price_ax, current_price)
 
-    # التذييل
     draw_footer(figure)
 
     image_buffer = io.BytesIO()
