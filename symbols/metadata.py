@@ -156,6 +156,102 @@ STOCK_INFO = {
     },
 }
 
+STOCK_INFO["SA"].update({
+    "2040.SR": {"name_ar": "الشركة السعودية للصناعات الفخارية", "name_en": "Saudi Ceramic Company", "sector": "المواد الأساسية"},
+    "2100.SR": {"name_ar": "شركة وفرة للصناعة والتنمية", "name_en": "Wafrah for Industry and Development", "sector": "الأغذية"},
+    "2110.SR": {"name_ar": "الشركة السعودية لصناعة الورق", "name_en": "Saudi Paper Manufacturing Company", "sector": "الصناعة"},
+    "2120.SR": {"name_ar": "الشركة السعودية للصناعات المتطورة", "name_en": "Saudi Advanced Industries Company", "sector": "الاستثمار الصناعي"},
+    "2140.SR": {"name_ar": "شركة الأحساء للتنمية", "name_en": "Al Ahsa Development Company", "sector": "الاستثمار"},
+    "2150.SR": {"name_ar": "الشركة الوطنية لصناعة الزجاج", "name_en": "National Company for Glass Industries", "sector": "المواد الأساسية"},
+    "2160.SR": {"name_ar": "شركة أثير للاتصالات", "name_en": "Atheeb Telecom Company", "sector": "الاتصالات"},
+    "2170.SR": {"name_ar": "شركة اللجين", "name_en": "Alujain Corporation", "sector": "المواد الأساسية"},
+    "2180.SR": {"name_ar": "مجموعة فتيحي القابضة", "name_en": "Fitaihi Holding Group", "sector": "التجزئة"},
+    "2200.SR": {"name_ar": "الشركة العربية لصناعة الورق", "name_en": "Arabian Paper Manufacturing Company", "sector": "الصناعة"},
+    "2210.SR": {"name_ar": "شركة نماء للكيماويات", "name_en": "Nama Chemicals Company", "sector": "المواد الأساسية"},
+    "2240.SR": {"name_ar": "شركة الزامل للاستثمار الصناعي", "name_en": "Zamil Industrial Investment Company", "sector": "الصناعة"},
+    "2300.SR": {"name_ar": "الشركة السعودية لصناعة الورق", "name_en": "Saudi Paper Manufacturing Company", "sector": "الصناعة"},
+    "2360.SR": {"name_ar": "شركة الخزف السعودي", "name_en": "Saudi Vitrified Clay Pipe Company", "sector": "الصناعة"},
+    "2370.SR": {"name_ar": "شركة الشرق الأوسط للكابلات المتخصصة", "name_en": "Middle East Specialized Cables Company", "sector": "الصناعة"},
+    "4008.SR": {"name_ar": "الشركة السعودية للأجهزة", "name_en": "Saudi Company for Hardware", "sector": "التجزئة"},
+    "4050.SR": {"name_ar": "الشركة السعودية لخدمات السيارات والمعدات", "name_en": "Saudi Automotive Services Company", "sector": "النقل والخدمات"},
+    "4051.SR": {"name_ar": "شركة باعظيم التجارية", "name_en": "Baazeem Trading Company", "sector": "التجزئة"},
+    "4071.SR": {"name_ar": "الشركة العربية للتعهدات الفنية", "name_en": "Arabian Contracting Services Company", "sector": "الخدمات"},
+    "4110.SR": {"name_ar": "شركة باتك للاستثمار والأعمال اللوجستية", "name_en": "Batic Investments and Logistics Company", "sector": "النقل والخدمات"},
+    "4130.SR": {"name_ar": "شركة الباحة للاستثمار والتنمية", "name_en": "Al-Baha Investment and Development Company", "sector": "الاستثمار"},
+    "4140.SR": {"name_ar": "الشركة السعودية للصادرات الصناعية", "name_en": "Saudi Industrial Export Company", "sector": "الصناعة"},
+    "4141.SR": {"name_ar": "شركة العمران للصناعة والتجارة", "name_en": "Al-Omran Industrial Trading Company", "sector": "الصناعة"},
+    "4191.SR": {"name_ar": "شركة أبو معطي للمكتبات", "name_en": "Abdullah Saad Mohammed Abo Moati for Bookstores", "sector": "التجزئة"},
+    "4261.SR": {"name_ar": "شركة ذيب لتأجير السيارات", "name_en": "Theeb Rent a Car Company", "sector": "النقل والخدمات"},
+    "4262.SR": {"name_ar": "شركة لومي للتأجير", "name_en": "Lumi Rental Company", "sector": "النقل والخدمات"},
+    "4290.SR": {"name_ar": "شركة الخليج للتدريب والتعليم", "name_en": "Al Khaleej Training and Education Company", "sector": "التعليم"},
+    "4320.SR": {"name_ar": "شركة الأندلس العقارية", "name_en": "Alandalus Property Company", "sector": "العقارات"},
+    "4323.SR": {"name_ar": "شركة سمو العقارية", "name_en": "Sumou Real Estate Company", "sector": "العقارات"},
+    "4324.SR": {"name_ar": "شركة بنان العقارية", "name_en": "Banan Real Estate Company", "sector": "العقارات"},
+})
+
+
+STOCK_INFO["US"].update({
+    # MEGA CAP
+    "TSM": {"name_ar": "شركة تايوان لصناعة أشباه الموصلات", "name_en": "Taiwan Semiconductor Manufacturing Company", "sector": "التقنية", "market_cap_class": "Mega Cap"},
+    "ASML": {"name_ar": "إيه إس إم إل", "name_en": "ASML Holding N.V.", "sector": "التقنية", "market_cap_class": "Mega Cap"},
+    "SAP": {"name_ar": "إس إيه بي", "name_en": "SAP SE", "sector": "التقنية", "market_cap_class": "Mega Cap"},
+    "IBM": {"name_ar": "آي بي إم", "name_en": "International Business Machines Corporation", "sector": "التقنية", "market_cap_class": "Mega Cap"},
+    "NVO": {"name_ar": "نوفو نورديسك", "name_en": "Novo Nordisk A/S", "sector": "الرعاية الصحية", "market_cap_class": "Mega Cap"},
+    "TM": {"name_ar": "تويوتا موتور", "name_en": "Toyota Motor Corporation", "sector": "السيارات", "market_cap_class": "Mega Cap"},
+    "SHEL": {"name_ar": "شل", "name_en": "Shell plc", "sector": "الطاقة", "market_cap_class": "Mega Cap"},
+    "BHP": {"name_ar": "بي إتش بي", "name_en": "BHP Group Limited", "sector": "المواد الأساسية", "market_cap_class": "Mega Cap"},
+    "COP": {"name_ar": "كونوكو فيليبس", "name_en": "ConocoPhillips", "sector": "الطاقة", "market_cap_class": "Mega Cap"},
+    "CEG": {"name_ar": "كونستليشن إنرجي", "name_en": "Constellation Energy Corporation", "sector": "المرافق", "market_cap_class": "Mega Cap"},
+
+    # LARGE CAP
+    "MU": {"name_ar": "مايكرون تكنولوجي", "name_en": "Micron Technology, Inc.", "sector": "التقنية", "market_cap_class": "Large Cap"},
+    "KLAC": {"name_ar": "كي إل إيه", "name_en": "KLA Corporation", "sector": "التقنية", "market_cap_class": "Large Cap"},
+    "ADI": {"name_ar": "أنالوج ديفايسز", "name_en": "Analog Devices, Inc.", "sector": "التقنية", "market_cap_class": "Large Cap"},
+    "SNPS": {"name_ar": "سينوبسيس", "name_en": "Synopsys, Inc.", "sector": "التقنية", "market_cap_class": "Large Cap"},
+    "CDNS": {"name_ar": "كادنس ديزاين سيستمز", "name_en": "Cadence Design Systems, Inc.", "sector": "التقنية", "market_cap_class": "Large Cap"},
+    "PANW": {"name_ar": "بالو ألتو نتوركس", "name_en": "Palo Alto Networks, Inc.", "sector": "التقنية", "market_cap_class": "Large Cap"},
+    "CRWD": {"name_ar": "كراود سترايك", "name_en": "CrowdStrike Holdings, Inc.", "sector": "التقنية", "market_cap_class": "Large Cap"},
+    "PH": {"name_ar": "باركر هانيفين", "name_en": "Parker-Hannifin Corporation", "sector": "الصناعة", "market_cap_class": "Large Cap"},
+    "CMI": {"name_ar": "كمينز", "name_en": "Cummins Inc.", "sector": "الصناعة", "market_cap_class": "Large Cap"},
+    "APH": {"name_ar": "أمفينول", "name_en": "Amphenol Corporation", "sector": "التقنية", "market_cap_class": "Large Cap"},
+
+    # MID CAP
+    "ON": {"name_ar": "أون سيميكوندكتور", "name_en": "ON Semiconductor Corporation", "sector": "التقنية", "market_cap_class": "Mid Cap"},
+    "MCHP": {"name_ar": "مايكروشيب تكنولوجي", "name_en": "Microchip Technology Incorporated", "sector": "التقنية", "market_cap_class": "Mid Cap"},
+    "FTNT": {"name_ar": "فورتينت", "name_en": "Fortinet, Inc.", "sector": "التقنية", "market_cap_class": "Mid Cap"},
+    "WDAY": {"name_ar": "ووركداي", "name_en": "Workday, Inc.", "sector": "التقنية", "market_cap_class": "Mid Cap"},
+    "ZS": {"name_ar": "زي سكيلر", "name_en": "Zscaler, Inc.", "sector": "التقنية", "market_cap_class": "Mid Cap"},
+    "VRTX": {"name_ar": "فيرتكس للأدوية", "name_en": "Vertex Pharmaceuticals Incorporated", "sector": "الرعاية الصحية", "market_cap_class": "Mid Cap"},
+    "ELF": {"name_ar": "إي إل إف بيوتي", "name_en": "e.l.f. Beauty, Inc.", "sector": "الاستهلاك الأساسي", "market_cap_class": "Mid Cap"},
+    "CELH": {"name_ar": "سيلسيوس هولدينغز", "name_en": "Celsius Holdings, Inc.", "sector": "الأغذية والمشروبات", "market_cap_class": "Mid Cap"},
+    "CAVA": {"name_ar": "كافا جروب", "name_en": "CAVA Group, Inc.", "sector": "المطاعم", "market_cap_class": "Mid Cap"},
+    "DUOL": {"name_ar": "دولينجو", "name_en": "Duolingo, Inc.", "sector": "التقنية والتعليم", "market_cap_class": "Mid Cap"},
+
+    # SMALL CAP
+    "RKLB": {"name_ar": "روكيت لاب", "name_en": "Rocket Lab Corporation", "sector": "الصناعة والفضاء", "market_cap_class": "Small Cap"},
+    "ASTS": {"name_ar": "إيه إس تي سبايس موبايل", "name_en": "AST SpaceMobile, Inc.", "sector": "الاتصالات", "market_cap_class": "Small Cap"},
+    "HIMS": {"name_ar": "هيمز آند هيرز", "name_en": "Hims & Hers Health, Inc.", "sector": "الرعاية الصحية", "market_cap_class": "Small Cap"},
+    "ENVX": {"name_ar": "إنوفيكس", "name_en": "Enovix Corporation", "sector": "التقنية", "market_cap_class": "Small Cap"},
+    "ACHR": {"name_ar": "آرتشر للطيران", "name_en": "Archer Aviation Inc.", "sector": "الصناعة", "market_cap_class": "Small Cap"},
+    "JOBY": {"name_ar": "جوبي أفييشن", "name_en": "Joby Aviation, Inc.", "sector": "الصناعة", "market_cap_class": "Small Cap"},
+    "LUNR": {"name_ar": "إنتويتف ماشينز", "name_en": "Intuitive Machines, Inc.", "sector": "الصناعة والفضاء", "market_cap_class": "Small Cap"},
+    "IONQ": {"name_ar": "آيون كيو", "name_en": "IonQ, Inc.", "sector": "التقنية", "market_cap_class": "Small Cap"},
+    "PLUG": {"name_ar": "بلغ باور", "name_en": "Plug Power Inc.", "sector": "الطاقة", "market_cap_class": "Small Cap"},
+    "BLDE": {"name_ar": "بلِيد إير موبيلتي", "name_en": "Blade Air Mobility, Inc.", "sector": "النقل والخدمات", "market_cap_class": "Small Cap"},
+
+    # MICRO CAP
+    "KULR": {"name_ar": "كيولر تكنولوجي", "name_en": "KULR Technology Group, Inc.", "sector": "التقنية", "market_cap_class": "Micro Cap"},
+    "BLNK": {"name_ar": "بلينك تشارجينغ", "name_en": "Blink Charging Co.", "sector": "الطاقة", "market_cap_class": "Micro Cap"},
+    "MVST": {"name_ar": "مايكروفاست", "name_en": "Microvast Holdings, Inc.", "sector": "الصناعة", "market_cap_class": "Micro Cap"},
+    "OPTT": {"name_ar": "أوشن باور تكنولوجيز", "name_en": "Ocean Power Technologies, Inc.", "sector": "الطاقة", "market_cap_class": "Micro Cap"},
+    "BBAI": {"name_ar": "بيغ بير إيه آي", "name_en": "BigBear.ai Holdings, Inc.", "sector": "التقنية", "market_cap_class": "Micro Cap"},
+    "AISP": {"name_ar": "إيرشيب إيه آي", "name_en": "Airship AI Holdings, Inc.", "sector": "التقنية", "market_cap_class": "Micro Cap"},
+    "LIDR": {"name_ar": "إيه إي واي إي", "name_en": "AEye, Inc.", "sector": "التقنية", "market_cap_class": "Micro Cap"},
+    "SERV": {"name_ar": "سيرف روبوتيكس", "name_en": "Serve Robotics Inc.", "sector": "التقنية", "market_cap_class": "Micro Cap"},
+    "QUBT": {"name_ar": "كيو بي تي", "name_en": "Quantum Computing Inc.", "sector": "التقنية", "market_cap_class": "Micro Cap"},
+    "RGTI": {"name_ar": "ريجيتي كومبيوتينغ", "name_en": "Rigetti Computing, Inc.", "sector": "التقنية", "market_cap_class": "Micro Cap"},
+})
+
 
 def get_stock_info(market, symbol):
     return STOCK_INFO.get(market, {}).get(symbol, {
