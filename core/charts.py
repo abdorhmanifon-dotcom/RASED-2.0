@@ -1,6 +1,5 @@
 
 import io
-from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -64,7 +63,6 @@ def validate_chart_data(df):
 def prepare_chart_data(df, candles=65):
     data = df.copy()
 
-    data["_source_position"] = np.arange(len(data))
     data["_source_timestamp"] = list(data.index)
 
     columns = [
@@ -73,7 +71,6 @@ def prepare_chart_data(df, candles=65):
         "low",
         "close",
         "volume",
-        "_source_position",
         "_source_timestamp",
     ]
 
@@ -85,7 +82,6 @@ def prepare_chart_data(df, candles=65):
         "low",
         "close",
         "volume",
-        "_source_position",
     ]:
         data[column] = pd.to_numeric(
             data[column],
@@ -294,10 +290,52 @@ def get_event_level(alert):
     return value
 
 
-def get_event_direction_color(alert):
+def get_event_direction(alert):
     direction = str(
         alert.get("direction", "")
     ).upper()
+
+    event_type = str(
+        alert.get("event_type", "")
+    ).upper()
+
+    if direction in {
+        "BULLISH",
+        "LONG",
+        "BUY",
+        "UP",
+    }:
+        return "BULLISH"
+
+    if direction in {
+        "BEARISH",
+        "SHORT",
+        "SELL",
+        "DOWN",
+    }:
+        return "BEARISH"
+
+    if (
+        "BULLISH" in event_type
+        or "BREAKOUT" in event_type
+        or "BOTTOM" in event_type
+        or "UPTREND" in event_type
+    ):
+        return "BULLISH"
+
+    if (
+        "BEARISH" in event_type
+        or "BREAKDOWN" in event_type
+        or "TOP" in event_type
+        or "DOWNTREND" in event_type
+    ):
+        return "BEARISH"
+
+    return None
+
+
+def get_event_direction_color(alert):
+    direction = get_event_direction(alert)
 
     if direction == "BULLISH":
         return BULLISH_GREEN
@@ -305,7 +343,7 @@ def get_event_direction_color(alert):
     if direction == "BEARISH":
         return BEARISH_RED
 
-    return BLACK
+    return DARK_BLUE
 
 
 def draw_event_level(
@@ -340,6 +378,26 @@ def draw_event_level(
         zorder=7
     )
 
+    if event_position is None:
+        ax.annotate(
+            "مستوى الحدث - الشمعة خارج النطاق",
+            xy=(last_position, level),
+            xytext=(-8, 9),
+            textcoords="offset points",
+            fontsize=8,
+            color=color,
+            ha="right",
+            va="bottom",
+            bbox={
+                "boxstyle": "round,pad=0.25",
+                "facecolor": WHITE,
+                "edgecolor": color,
+                "linewidth": 0.7,
+            },
+            annotation_clip=True,
+            zorder=9
+        )
+
     return True
 
 
@@ -363,15 +421,23 @@ def draw_event_marker(
         alert.get("event_type", "")
     ).upper()
 
+    direction = get_event_direction(alert)
+
     if event_type == "RETEST_CONFIRMED":
         marker = "D"
-        marker_size = 85
-    elif alert.get("direction") == "BEARISH":
+        marker_size = 100
+
+    elif direction == "BEARISH":
         marker = "v"
-        marker_size = 105
-    else:
+        marker_size = 110
+
+    elif direction == "BULLISH":
         marker = "^"
-        marker_size = 105
+        marker_size = 110
+
+    else:
+        marker = "o"
+        marker_size = 90
 
     ax.scatter(
         event_position,
@@ -380,7 +446,7 @@ def draw_event_marker(
         s=marker_size,
         color=color,
         edgecolors=WHITE,
-        linewidths=1.0,
+        linewidths=1.1,
         zorder=10
     )
 
@@ -398,8 +464,13 @@ def draw_event_label(
     if event_position is None:
         return
 
-    if level is None:
-        return
+    candle = data.iloc[event_position]
+
+    label_price = (
+        level
+        if level is not None
+        else float(candle["close"])
+    )
 
     label = get_event_title(alert)
 
@@ -407,7 +478,7 @@ def draw_event_label(
         label,
         xy=(
             event_position,
-            level
+            label_price
         ),
         xytext=(
             8,
@@ -436,39 +507,21 @@ def draw_event(
     alert,
 ):
     if not isinstance(alert, dict):
-        return False
+        return None
 
     event_type = str(
         alert.get("event_type", "")
     ).upper()
 
-    supported_events = {
-        "BULLISH_BREAKOUT",
-        "BEARISH_BREAKDOWN",
-        "RETEST_CONFIRMED",
-        "DOUBLE_TOP",
-        "DOUBLE_BOTTOM",
-        "RECTANGLE",
-        "RECTANGLE_BREAKOUT",
-        "RECTANGLE_BREAKDOWN",
-        "TRIANGLE_BREAKOUT",
-        "TRIANGLE_BREAKDOWN",
-        "UPTREND_BREAKDOWN",
-        "DOWNTREND_BREAKOUT",
-    }
-
-    if event_type not in supported_events:
-        return False
-
-    level = get_event_level(alert)
-
-    if level is None:
-        return False
+    if not event_type:
+        return None
 
     event_position = find_event_position(
         data,
         alert.get("timestamp")
     )
+
+    level = get_event_level(alert)
 
     color = get_event_direction_color(
         alert
@@ -500,7 +553,13 @@ def draw_event(
             color
         )
 
-    return level_drawn or marker_drawn
+    if not level_drawn and not marker_drawn:
+        return None
+
+    return {
+        "level": level,
+        "position": event_position,
+    }
 
 
 def format_price_axes(ax):
@@ -727,16 +786,32 @@ def create_chart(
         data
     )
 
-    draw_event(
+    event_visual = draw_event(
         price_ax,
         data,
         alert
     )
 
-    price_range = float(
-        data["high"].max()
-        - data["low"].min()
+    minimum_price = float(
+        data["low"].min()
     )
+
+    maximum_price = float(
+        data["high"].max()
+    )
+
+    if event_visual and event_visual["level"] is not None:
+        minimum_price = min(
+            minimum_price,
+            event_visual["level"]
+        )
+
+        maximum_price = max(
+            maximum_price,
+            event_visual["level"]
+        )
+
+    price_range = maximum_price - minimum_price
 
     padding = max(
         price_range * 0.08,
@@ -745,8 +820,8 @@ def create_chart(
     )
 
     price_ax.set_ylim(
-        float(data["low"].min()) - padding,
-        float(data["high"].max()) + padding
+        minimum_price - padding,
+        maximum_price + padding
     )
 
     price_ax.set_xlim(
