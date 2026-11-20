@@ -1,6 +1,5 @@
 
 import logging
-import os
 import sys
 from datetime import datetime, timezone
 
@@ -18,7 +17,8 @@ from config import MARKET_CONFIGS
 from core.alerts import collect_market_alerts
 from core.state import (
     is_duplicate_alert,
-    record_sent_alert,
+    get_pending_alerts,
+    complete_pending_alert,
 )
 from core.telegram import (
     send_alert,
@@ -178,7 +178,10 @@ def run_market_scans():
             )
 
         except Exception:
-            logging.exception("%s market scanner failed")
+            logging.exception(
+                "%s market scanner failed",
+                market
+            )
             market_results[market] = {}
 
     return market_results
@@ -211,7 +214,7 @@ def deliver_alert(alert, stock_result):
 
     if data is None or data.empty:
         logging.warning(
-            "Chart data unavailable | %s | %s",
+            "Chart data unavailable | %s | %s | Sending text alert",
             symbol,
             timeframe
         )
@@ -223,7 +226,10 @@ def deliver_alert(alert, stock_result):
         chart_analysis = {
             "event": alert,
             "engines": {
-                "visuals": {}
+                "visuals": {
+                    "event": alert,
+                    "event_data": alert.get("chart_data", {}),
+                }
             }
         }
 
@@ -233,6 +239,14 @@ def deliver_alert(alert, stock_result):
             timeframe=timeframe,
             analysis=chart_analysis,
         )
+
+        if image_buffer is None:
+            logging.warning(
+                "Chart generation returned no image | %s | %s",
+                symbol,
+                timeframe
+            )
+            return send_alert(alert)
 
         sent = send_alert_with_chart(
             alert=alert,
@@ -251,7 +265,7 @@ def deliver_alert(alert, stock_result):
 
     except Exception:
         logging.exception(
-            "Chart generation failed | %s | %s",
+            "Chart generation or delivery failed | %s | %s",
             symbol,
             timeframe
         )
@@ -264,59 +278,9 @@ def deliver_alert(alert, stock_result):
 
 
 def send_chart_preview(market_results):
-    if os.getenv("RASED_TEST_CHART", "").strip().lower() not in {
-        "1", "true", "yes"
-    }:
-        return
-
-    logging.info("Chart preview mode enabled")
-
-    for market, results in market_results.items():
-        config = MARKET_CONFIGS.get(market, {})
-
-        if not config.get("telegram_enabled", False):
-            continue
-
-        alerts = collect_market_alerts(
-            market_results=results,
-            market=market,
-        )
-
-        if not alerts:
-            continue
-
-        alert = alerts[0]
-        symbol = alert["symbol"]
-
-        logging.info(
-            "Sending chart preview | %s | %s | %s",
-            market,
-            symbol,
-            alert["timeframe"]
-        )
-
-        sent = deliver_alert(
-            alert=alert,
-            stock_result=results.get(symbol, {}),
-        )
-
-        if sent:
-            logging.info(
-                "Chart preview delivered | %s | %s",
-                market,
-                symbol
-            )
-        else:
-            logging.error(
-                "Chart preview delivery failed | %s | %s",
-                market,
-                symbol
-            )
-
-        return
-
-    logging.warning(
-        "Chart preview skipped | No qualified event available"
+    logging.info(
+        "Separate chart preview disabled | "
+        "Charts are delivered with their queued alerts"
     )
 
 
@@ -325,6 +289,7 @@ def process_market_alerts(market_results):
         "sent": 0,
         "duplicates": 0,
         "failed": 0,
+        "pending": 0,
     }
 
     for market, results in market_results.items():
@@ -333,25 +298,85 @@ def process_market_alerts(market_results):
         if not config.get("telegram_enabled", False):
             continue
 
-        alerts = collect_market_alerts(
-            market_results=results,
-            market=market,
-        )
+        # Discover new events and persist them before delivery.
+        try:
+            newly_collected = collect_market_alerts(
+                market_results=results,
+                market=market,
+            )
+
+            logging.info(
+                "%s newly collected alerts: %s",
+                market,
+                len(newly_collected)
+            )
+
+        except Exception:
+            logging.exception(
+                "Alert collection failed | %s",
+                market
+            )
+
+        # Always process the persistent queue, including events
+        # discovered in earlier runs.
+        try:
+            pending_items = get_pending_alerts(market)
+
+        except Exception:
+            logging.exception(
+                "Failed to load pending alerts | %s",
+                market
+            )
+            summary["failed"] += 1
+            continue
+
+        summary["pending"] += len(pending_items)
 
         logging.info(
-            "%s qualified alerts: %s",
+            "%s pending alerts: %s",
             market,
-            len(alerts)
+            len(pending_items)
         )
 
-        for alert in alerts:
-            symbol = alert["symbol"]
-            timeframe = alert["timeframe"]
-            direction = alert["direction"]
-            event_type = alert["event_type"]
-            level = alert["level"]
-            event_id = alert["event_id"]
+        for pending_item in pending_items:
+            if not isinstance(pending_item, dict):
+                continue
 
+            queue_id = pending_item.get("queue_id")
+            alert = pending_item.get("alert")
+
+            if not queue_id or not isinstance(alert, dict):
+                summary["failed"] += 1
+                logging.error(
+                    "Invalid pending alert entry | %s",
+                    market
+                )
+                continue
+
+            symbol = alert.get("symbol")
+            timeframe = alert.get("timeframe")
+            direction = alert.get("direction")
+            event_type = alert.get("event_type")
+            level = alert.get("level")
+            event_id = alert.get("event_id")
+
+            if not all([
+                symbol,
+                timeframe,
+                direction,
+                event_type,
+                event_id,
+            ]):
+                summary["failed"] += 1
+                logging.error(
+                    "Pending alert missing required fields | %s | %s",
+                    market,
+                    queue_id
+                )
+                continue
+
+            # If the event was already delivered, safely clear
+            # its stale queue entry.
             if is_duplicate_alert(
                 market=market,
                 symbol=symbol,
@@ -362,48 +387,68 @@ def process_market_alerts(market_results):
                 event_id=event_id,
                 cooldown_hours=24,
             ):
-                summary["duplicates"] += 1
-
-                logging.info(
-                    "Duplicate event skipped | %s | %s | %s | %s",
-                    market,
-                    symbol,
-                    timeframe,
-                    event_type
+                completed = complete_pending_alert(
+                    market=market,
+                    queue_id=queue_id,
+                    alert=alert,
                 )
+
+                if completed:
+                    summary["duplicates"] += 1
+
+                    logging.info(
+                        "Duplicate pending event cleared | %s | %s | %s",
+                        market,
+                        symbol,
+                        event_type
+                    )
+                else:
+                    summary["failed"] += 1
+
+                    logging.error(
+                        "Failed to clear duplicate pending event | %s | %s",
+                        market,
+                        queue_id
+                    )
+
                 continue
+
+            # The current scan may not contain this symbol.
+            # In that case deliver_alert falls back to text.
+            stock_result = results.get(
+                symbol,
+                {}
+            )
 
             sent = deliver_alert(
                 alert=alert,
-                stock_result=results.get(symbol, {}),
+                stock_result=stock_result,
             )
 
             if not sent:
                 summary["failed"] += 1
 
                 logging.warning(
-                    "Alert delivery failed | %s | %s | %s",
+                    "Alert delivery failed; kept in queue | %s | %s | %s",
                     market,
                     symbol,
                     timeframe
                 )
                 continue
 
-            saved = record_sent_alert(
+            # Record successful delivery and remove the queue
+            # entry in one state-file save.
+            completed = complete_pending_alert(
                 market=market,
-                symbol=symbol,
-                timeframe=timeframe,
-                direction=direction,
-                event_type=event_type,
-                level=level,
-                event_id=event_id,
+                queue_id=queue_id,
+                alert=alert,
             )
 
-            if saved:
+            if completed:
                 summary["sent"] += 1
 
                 logging.info(
-                    "Event sent and recorded | %s | %s | %s | %s",
+                    "Event sent and queue completed | %s | %s | %s | %s",
                     market,
                     symbol,
                     timeframe,
@@ -413,9 +458,11 @@ def process_market_alerts(market_results):
                 summary["failed"] += 1
 
                 logging.error(
-                    "Event sent but state was not saved | %s | %s",
+                    "Event sent but queue completion failed | "
+                    "%s | %s | %s",
                     market,
-                    symbol
+                    symbol,
+                    queue_id
                 )
 
     return summary
@@ -436,10 +483,11 @@ def main():
     )
     logging.info("Nearest Confirmed High/Low Monitoring: Enabled")
     logging.info("Persistent Pivot Levels: Enabled")
+    logging.info("Persistent Alert Queue: Enabled")
+    logging.info("Chart Delivery: Linked To Queued Events")
     logging.info("Saudi Market: Enabled")
     logging.info("US Market: Enabled")
     logging.info("Telegram: Enabled")
-    logging.info("Charts: Enabled")
     logging.info("Market Data: yfinance")
     logging.info("=" * 45)
 
@@ -467,6 +515,10 @@ def main():
     logging.info(
         "Delivery Failures: %s",
         alert_summary["failed"]
+    )
+    logging.info(
+        "Pending At Start Of Processing: %s",
+        alert_summary["pending"]
     )
 
     logging.info("Central Hub Finished")
