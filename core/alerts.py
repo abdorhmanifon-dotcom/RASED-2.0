@@ -1,4 +1,5 @@
 
+from copy import deepcopy
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
@@ -756,7 +757,36 @@ def collect_breakout_alerts(
     return alerts
 
 
-def _queue_alerts_in_state(market_state, alerts):
+def _build_queue_id(market, alert):
+    symbol = str(
+        alert.get("symbol", "")
+    ).strip().upper()
+
+    timeframe = str(
+        alert.get("timeframe", "")
+    ).strip().lower()
+
+    event_id = str(
+        alert.get("event_id", "")
+    ).strip()
+
+    timestamp = str(
+        alert.get("timestamp", "")
+    ).strip()
+
+    if not symbol or not timeframe or not event_id:
+        return None
+
+    return "|".join([
+        str(market).upper(),
+        symbol,
+        timeframe,
+        event_id,
+        timestamp or "NO_TIMESTAMP",
+    ])
+
+
+def _queue_alerts_in_state(market_state, alerts, market):
     pending = market_state.get(
         PENDING_ALERTS_KEY,
         []
@@ -777,19 +807,13 @@ def _queue_alerts_in_state(market_state, alerts):
         if not isinstance(alert, dict):
             continue
 
-        symbol = str(alert.get("symbol", "")).strip().upper()
-        timeframe = str(alert.get("timeframe", "")).strip().lower()
-        event_id = str(alert.get("event_id", "")).strip()
-
-        if not symbol or not timeframe or not event_id:
-            continue
-
-        queue_id = "|".join([
+        queue_id = _build_queue_id(
             market,
-            symbol,
-            timeframe,
-            event_id,
-        ])
+            alert
+        )
+
+        if queue_id is None:
+            continue
 
         if queue_id in existing_ids:
             continue
@@ -799,7 +823,7 @@ def _queue_alerts_in_state(market_state, alerts):
             "queued_at": datetime.now(
                 timezone.utc
             ).isoformat(),
-            "alert": alert,
+            "alert": deepcopy(alert),
         })
 
         existing_ids.add(queue_id)
@@ -816,6 +840,9 @@ def collect_market_alerts(
     minimum_score=None,
 ):
     alerts = []
+
+    if market not in {"SA", "US"}:
+        raise ValueError("Unsupported market")
 
     if not isinstance(market_results, dict):
         return alerts
@@ -901,6 +928,7 @@ def collect_market_alerts(
     queued_count = _queue_alerts_in_state(
         market_state,
         alerts,
+        market,
     )
 
     if state_changed or queued_count:
