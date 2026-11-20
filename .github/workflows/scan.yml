@@ -85,7 +85,7 @@ jobs:
   scan:
     if: github.event_name != 'workflow_dispatch' || inputs.test_liquidity != true
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
 
     env:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
