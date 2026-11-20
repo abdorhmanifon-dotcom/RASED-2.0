@@ -184,5 +184,705 @@
   "WMT|1h|BULLISH|DOUBLE_BOTTOM|129.85000610|DOUBLE_BOTTOM:3408:3471:3478": "2026-11-20T15:32:04.538126+00:00",
   "WMT|30m|BULLISH|BULLISH_BREAKOUT|129.85000610|BULLISH_BREAKOUT:2026-11-20 10:00:00-05:00:129.85000610": "2026-11-20T15:32:05.471675+00:00",
   "COST|30m|BULLISH|BULLISH_BREAKOUT|1113.81005859|BULLISH_BREAKOUT:2026-11-20 10:00:00-05:00:1113.81005859": "2026-11-20T15:32:06.447631+00:00",
-  "CAT|30m|BEARISH|BEARISH_BREAKDOWN|535.53002930|BEARISH_BREAKDOWN:2026-11-20 10:00:00-05:00:535.53002930": "2026-11-20T15:32:07.442866+00:00"
+  "CAT|30m|BEARISH|BEARISH_BREAKDOWN|535.53002930|BEARISH_BREAKDOWN:2026-11-20 10:00:00-05:00:535.53002930": "2026-11-20T15:32:07.442866+00:00",
+  "breakout_levels": {
+    "AAPL": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "MSFT": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "NVDA": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "AMZN": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "AVGO": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "TSLA": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "LLY": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "WMT": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "AMD": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "XOM": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "JNJ": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "ABBV": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "COST": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "CVX": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "KO": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "PG": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "ORCL": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "CSCO": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "UNH": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "MRK": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "HD": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "CAT": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "TMO": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "LIN": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "RTX": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "AMGN": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "MCD": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "PEP": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "CRM": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "ADBE": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "NKE": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "INTC": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "QCOM": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "TXN": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "LMT": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "BA": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "UNP": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "NEE": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "SO": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "DUK": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "PM": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "AMAT": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "LRCX": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "NOW": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {},
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "ISRG": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "SYK": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "DHR": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "DE": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "GE": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    },
+    "HON": {
+      "1h": {
+        "levels": {}
+      },
+      "1d": {
+        "levels": {}
+      },
+      "1wk": {
+        "levels": {}
+      },
+      "4h": {
+        "levels": {}
+      }
+    }
+  }
 }
