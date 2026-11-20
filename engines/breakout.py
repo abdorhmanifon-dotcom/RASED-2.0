@@ -6,7 +6,6 @@ from engines.pivots import detect_pivots
 
 
 DEFAULT_TIMEFRAME = "1h"
-DEFAULT_MONITOR_LEVELS = 5
 DEFAULT_RETEST_ATR = 0.20
 MIN_DATA_ROWS = 10
 
@@ -30,23 +29,18 @@ def _normalize_data(df):
         "Volume": "Volume",
     }
 
-    rename = {}
-
-    for column in data.columns:
-        normalized = column_map.get(str(column))
-
-        if normalized:
-            rename[column] = normalized
-
-    data = data.rename(columns=rename)
+    data = data.rename(
+        columns={
+            column: column_map[str(column)]
+            for column in data.columns
+            if str(column) in column_map
+        }
+    )
 
     required = {"High", "Low", "Close"}
 
     if not required.issubset(data.columns):
         raise ValueError("Missing required OHLC columns")
-
-    if len(data) < MIN_DATA_ROWS:
-        return None
 
     if not data.index.is_monotonic_increasing:
         raise ValueError("DataFrame index must be chronological")
@@ -54,7 +48,7 @@ def _normalize_data(df):
     if data.index.has_duplicates:
         data = data[~data.index.duplicated(keep="last")]
 
-    for column in ("Open", "High", "Low", "Close"):
+    for column in ("Open", "High", "Low", "Close", "Volume"):
         if column in data.columns:
             data[column] = pd.to_numeric(
                 data[column],
@@ -72,10 +66,7 @@ def _normalize_data(df):
 
 
 def validate_data(df):
-    try:
-        return _normalize_data(df) is not None
-    except (TypeError, ValueError):
-        raise
+    return _normalize_data(df) is not None
 
 
 def calculate_atr(df, period=14):
@@ -115,16 +106,8 @@ def _make_level_id(pivot):
 
 
 def _build_levels(data, timeframe):
-    pivot_data = data.rename(
-        columns={
-            "High": "High",
-            "Low": "Low",
-            "Close": "Close",
-        }
-    )
-
     pivot_result = detect_pivots(
-        pivot_data,
+        data,
         timeframe=timeframe,
         include_minor=True
     )
@@ -132,7 +115,7 @@ def _build_levels(data, timeframe):
     levels = []
 
     for pivot in pivot_result["all"]:
-        level = {
+        levels.append({
             "level_id": _make_level_id(pivot),
             "type": pivot["type"],
             "price": float(pivot["price"]),
@@ -146,14 +129,13 @@ def _build_levels(data, timeframe):
             "swing_atr": float(
                 pivot.get("swing_atr", 0.0)
             ),
-            "active": True,
+            "status": "ACTIVE",
             "false_event_sent": False,
             "breakout_index": None,
             "breakout_type": None,
             "retest_confirmed": False,
-        }
-
-        levels.append(level)
+            "retest_index": None,
+        })
 
     return sorted(
         levels,
@@ -164,38 +146,36 @@ def _build_levels(data, timeframe):
     )
 
 
-def _select_monitored_levels(
-    levels,
-    previous_close,
-    monitor_count
-):
+def _copy_level(level):
+    return dict(level)
+
+
+def _select_nearest_levels(levels, current_price):
     active_highs = [
         level for level in levels
-        if level["active"]
+        if level["status"] == "ACTIVE"
         and level["type"] == "HIGH"
-        and level["price"] >= previous_close
+        and level["price"] > current_price
     ]
 
     active_lows = [
         level for level in levels
-        if level["active"]
+        if level["status"] == "ACTIVE"
         and level["type"] == "LOW"
-        and level["price"] <= previous_close
+        and level["price"] < current_price
     ]
 
-    active_highs.sort(
-        key=lambda item: item["price"]
+    nearest_high = (
+        min(active_highs, key=lambda item: item["price"])
+        if active_highs else None
     )
 
-    active_lows.sort(
-        key=lambda item: item["price"],
-        reverse=True
+    nearest_low = (
+        max(active_lows, key=lambda item: item["price"])
+        if active_lows else None
     )
 
-    return (
-        active_highs[:monitor_count],
-        active_lows[:monitor_count]
-    )
+    return nearest_high, nearest_low
 
 
 def _create_event(
@@ -215,7 +195,7 @@ def _create_event(
         "level_type": level["type"],
         "pivot_time": level["pivot_time"],
         "confirmed_at": level["confirmed_at"],
-        "strength": level["strength"],
+        "strength": level.get("strength", "MINOR"),
         "timeframe": timeframe,
         "open": (
             float(row["Open"])
@@ -229,26 +209,38 @@ def _create_event(
     }
 
 
+def _prepare_level_state(level_state):
+    if not isinstance(level_state, dict):
+        level_state = {}
+
+    if not isinstance(level_state.get("levels"), dict):
+        level_state["levels"] = {}
+
+    return level_state
+
+
 def _run_engine(
     df,
     timeframe=DEFAULT_TIMEFRAME,
-    monitor_levels=DEFAULT_MONITOR_LEVELS,
-    retest_atr=DEFAULT_RETEST_ATR
+    retest_atr=DEFAULT_RETEST_ATR,
+    level_state=None
 ):
     data = _normalize_data(df)
 
     if data is None:
-        return None, []
+        return None, [], level_state
 
     timeframe = str(timeframe).lower()
-    monitor_levels = max(1, int(monitor_levels))
 
     atr = calculate_atr(data)
-    levels = _build_levels(data, timeframe)
+    detected_levels = _build_levels(data, timeframe)
+
+    state = _prepare_level_state(level_state)
+    saved_levels = state["levels"]
 
     levels_by_confirmation = {}
 
-    for level in levels:
+    for level in detected_levels:
         levels_by_confirmation.setdefault(
             level["confirmation_index"],
             []
@@ -278,101 +270,119 @@ def _run_engine(
     highs = data["High"].to_numpy(dtype=float)
     lows = data["Low"].to_numpy(dtype=float)
 
+    index_positions = {
+        str(timestamp): position
+        for position, timestamp in enumerate(data.index)
+    }
+
+    # Restore previously saved levels.
+    for level_id, saved_level in list(saved_levels.items()):
+        level = _copy_level(saved_level)
+
+        if level.get("status") == "ACTIVE":
+            active_levels.append(level)
+
+        elif (
+            level.get("status") in (
+                "BREAKOUT_CONFIRMED",
+                "BREAKDOWN_CONFIRMED"
+            )
+            and not level.get("retest_confirmed", False)
+        ):
+            pending_retests.append(level)
+
     for i in range(len(data)):
         row = data.iloc[i]
         timestamp = data.index[i]
 
         previous_close = (
             closes[i - 1]
-            if i > 0
-            else np.nan
+            if i > 0 else np.nan
         )
 
         current_close = closes[i]
         current_high = highs[i]
         current_low = lows[i]
 
-        if i > 0 and np.isfinite(previous_close):
-            monitored_highs, monitored_lows = (
-                _select_monitored_levels(
-                    active_levels,
-                    previous_close,
-                    monitor_levels
-                )
-            )
+        # Add pivots only after their confirmation candle.
+        newly_confirmed = levels_by_confirmation.get(i, [])
 
-            if monitored_highs:
-                result.iloc[
+        for detected in newly_confirmed:
+            level_id = detected["level_id"]
+
+            if level_id in saved_levels:
+                continue
+
+            level = _copy_level(detected)
+
+            saved_levels[level_id] = _copy_level(level)
+            active_levels.append(level)
+
+        if i == 0 or not np.isfinite(previous_close):
+            continue
+
+        # Select only the nearest active high and low.
+        nearest_high, nearest_low = _select_nearest_levels(
+            active_levels,
+            previous_close
+        )
+
+        if nearest_high is not None:
+            result.iat[
+                i,
+                result.columns.get_loc("resistance")
+            ] = nearest_high["price"]
+
+        if nearest_low is not None:
+            result.iat[
+                i,
+                result.columns.get_loc("support")
+            ] = nearest_low["price"]
+
+        current_atr = atr.iloc[i]
+
+        if not np.isfinite(current_atr) or current_atr <= 0:
+            current_atr = 0.0
+
+        tolerance = float(current_atr) * float(retest_atr)
+
+        # Confirm breakout of the nearest resistance only.
+        if nearest_high is not None:
+            level = nearest_high
+            price = level["price"]
+
+            if previous_close <= price and current_close > price:
+                level["status"] = "BREAKOUT_CONFIRMED"
+                level["breakout_index"] = i
+                level["breakout_type"] = "BULLISH_BREAKOUT"
+
+                event = _create_event(
+                    "BULLISH_BREAKOUT",
                     i,
-                    result.columns.get_loc("resistance")
-                ] = monitored_highs[0]["price"]
-
-            if monitored_lows:
-                result.iloc[
-                    i,
-                    result.columns.get_loc("support")
-                ] = monitored_lows[0]["price"]
-
-            monitored_ids = {
-                level["level_id"]
-                for level in (
-                    monitored_highs + monitored_lows
+                    timestamp,
+                    level,
+                    row,
+                    timeframe
                 )
-            }
 
-            current_atr = atr.iloc[i]
+                events.append(event)
 
-            if (
-                not np.isfinite(current_atr)
-                or current_atr <= 0
+                result.iat[
+                    i,
+                    result.columns.get_loc("resistance_break")
+                ] = True
+
+                pending_retests.append(level)
+
+            elif (
+                current_high > price
+                and current_close <= price
+                and not level.get("false_event_sent", False)
             ):
-                current_atr = 0.0
+                level["false_event_sent"] = True
 
-            tolerance = float(current_atr) * retest_atr
-
-            # Confirmed breakouts and breakdowns.
-
-            for level in monitored_highs:
-                price = level["price"]
-
-                if (
-                    previous_close <= price
-                    and current_close > price
-                ):
-                    level["active"] = False
-                    level["breakout_index"] = i
-                    level["breakout_type"] = (
-                        "BULLISH_BREAKOUT"
-                    )
-
-                    event = _create_event(
-                        "BULLISH_BREAKOUT",
-                        i,
-                        timestamp,
-                        level,
-                        row,
-                        timeframe
-                    )
-
-                    events.append(event)
-
-                    result.iloc[
-                        i,
-                        result.columns.get_loc(
-                            "resistance_break"
-                        )
-                    ] = True
-
-                    pending_retests.append(level)
-
-                elif (
-                    current_high > price
-                    and current_close <= price
-                    and not level["false_event_sent"]
-                ):
-                    level["false_event_sent"] = True
-
-                    event = _create_event(
+                events.append(
+                    _create_event(
                         "FALSE_BREAKOUT",
                         i,
                         timestamp,
@@ -380,57 +390,50 @@ def _run_engine(
                         row,
                         timeframe
                     )
+                )
 
-                    events.append(event)
+                result.iat[
+                    i,
+                    result.columns.get_loc("false_breakout")
+                ] = True
 
-                    result.iloc[
-                        i,
-                        result.columns.get_loc(
-                            "false_breakout"
-                        )
-                    ] = True
+        # Confirm breakdown of the nearest support only.
+        if nearest_low is not None:
+            level = nearest_low
+            price = level["price"]
 
-            for level in monitored_lows:
-                price = level["price"]
+            if previous_close >= price and current_close < price:
+                level["status"] = "BREAKDOWN_CONFIRMED"
+                level["breakout_index"] = i
+                level["breakout_type"] = "BEARISH_BREAKDOWN"
 
-                if (
-                    previous_close >= price
-                    and current_close < price
-                ):
-                    level["active"] = False
-                    level["breakout_index"] = i
-                    level["breakout_type"] = (
-                        "BEARISH_BREAKDOWN"
-                    )
+                event = _create_event(
+                    "BEARISH_BREAKDOWN",
+                    i,
+                    timestamp,
+                    level,
+                    row,
+                    timeframe
+                )
 
-                    event = _create_event(
-                        "BEARISH_BREAKDOWN",
-                        i,
-                        timestamp,
-                        level,
-                        row,
-                        timeframe
-                    )
+                events.append(event)
 
-                    events.append(event)
+                result.iat[
+                    i,
+                    result.columns.get_loc("support_break")
+                ] = True
 
-                    result.iloc[
-                        i,
-                        result.columns.get_loc(
-                            "support_break"
-                        )
-                    ] = True
+                pending_retests.append(level)
 
-                    pending_retests.append(level)
+            elif (
+                current_low < price
+                and current_close >= price
+                and not level.get("false_event_sent", False)
+            ):
+                level["false_event_sent"] = True
 
-                elif (
-                    current_low < price
-                    and current_close >= price
-                    and not level["false_event_sent"]
-                ):
-                    level["false_event_sent"] = True
-
-                    event = _create_event(
+                events.append(
+                    _create_event(
                         "FALSE_BREAKDOWN",
                         i,
                         timestamp,
@@ -438,139 +441,149 @@ def _run_engine(
                         row,
                         timeframe
                     )
+                )
 
-                    events.append(event)
+                result.iat[
+                    i,
+                    result.columns.get_loc("false_breakdown")
+                ] = True
 
-                    result.iloc[
-                        i,
-                        result.columns.get_loc(
-                            "false_breakdown"
-                        )
-                    ] = True
+        # Confirm retests after the original breakout candle.
+        for level in pending_retests[:]:
+            if i <= int(level.get("breakout_index", i)):
+                continue
 
-            # Confirm retests only after the breakout candle.
+            price = float(level["price"])
 
-            for level in pending_retests[:]:
-                if i <= level["breakout_index"]:
-                    continue
-
-                price = level["price"]
-
-                if level["breakout_type"] == "BULLISH_BREAKOUT":
-                    touched = (
-                        current_low <= price + tolerance
-                        and current_high >= price - tolerance
-                    )
-
-                    held_above = current_close > price
-
-                    if touched and held_above:
-                        event_name = "RETEST_CONFIRMED"
-
-                        result.iloc[
-                            i,
-                            result.columns.get_loc(
-                                "resistance_retest"
-                            )
-                        ] = True
-
-                        level["retest_confirmed"] = True
-
-                        events.append(
-                            _create_event(
-                                event_name,
-                                i,
-                                timestamp,
-                                level,
-                                row,
-                                timeframe
-                            )
-                        )
-
-                        pending_retests.remove(level)
-
-                elif level["breakout_type"] == "BEARISH_BREAKDOWN":
-                    touched = (
-                        current_high >= price - tolerance
-                        and current_low <= price + tolerance
-                    )
-
-                    held_below = current_close < price
-
-                    if touched and held_below:
-                        event_name = "RETEST_CONFIRMED"
-
-                        result.iloc[
-                            i,
-                            result.columns.get_loc(
-                                "support_retest"
-                            )
-                        ] = True
-
-                        level["retest_confirmed"] = True
-
-                        events.append(
-                            _create_event(
-                                event_name,
-                                i,
-                                timestamp,
-                                level,
-                                row,
-                                timeframe
-                            )
-                        )
-
-                        pending_retests.remove(level)
-
-            # Keep the nearest levels available for the next candle.
-            # Levels are added only after their confirmation candle.
-
-        newly_confirmed = levels_by_confirmation.get(i, [])
-
-        if newly_confirmed:
-            active_levels.extend(
-                level.copy()
-                for level in newly_confirmed
+            touched = (
+                current_low <= price + tolerance
+                and current_high >= price - tolerance
             )
 
-        # Assign the main event direction for compatibility.
+            if not touched:
+                continue
+
+            breakout_type = level.get("breakout_type")
+
+            if (
+                breakout_type == "BULLISH_BREAKOUT"
+                and current_close > price
+            ):
+                level["retest_confirmed"] = True
+                level["retest_index"] = i
+                level["status"] = "RETEST_CONFIRMED"
+
+                result.iat[
+                    i,
+                    result.columns.get_loc("resistance_retest")
+                ] = True
+
+                events.append(
+                    _create_event(
+                        "RETEST_CONFIRMED",
+                        i,
+                        timestamp,
+                        level,
+                        row,
+                        timeframe
+                    )
+                )
+
+                pending_retests.remove(level)
+
+            elif (
+                breakout_type == "BEARISH_BREAKDOWN"
+                and current_close < price
+            ):
+                level["retest_confirmed"] = True
+                level["retest_index"] = i
+                level["status"] = "RETEST_CONFIRMED"
+
+                result.iat[
+                    i,
+                    result.columns.get_loc("support_retest")
+                ] = True
+
+                events.append(
+                    _create_event(
+                        "RETEST_CONFIRMED",
+                        i,
+                        timestamp,
+                        level,
+                        row,
+                        timeframe
+                    )
+                )
+
+                pending_retests.remove(level)
+
+        # Update the persistent level record.
+        for level in active_levels + pending_retests:
+            saved_levels[level["level_id"]] = _copy_level(level)
 
         if result.iloc[i]["resistance_break"]:
-            result.iloc[i, result.columns.get_loc(
-                "breakout_direction"
-            )] = "BULLISH_BREAKOUT"
+            result.iat[
+                i,
+                result.columns.get_loc("breakout_direction")
+            ] = "BULLISH_BREAKOUT"
 
         elif result.iloc[i]["support_break"]:
-            result.iloc[i, result.columns.get_loc(
-                "breakout_direction"
-            )] = "BEARISH_BREAKDOWN"
+            result.iat[
+                i,
+                result.columns.get_loc("breakout_direction")
+            ] = "BEARISH_BREAKDOWN"
 
         elif result.iloc[i]["false_breakout"]:
-            result.iloc[i, result.columns.get_loc(
-                "breakout_direction"
-            )] = "FALSE_BREAKOUT"
+            result.iat[
+                i,
+                result.columns.get_loc("breakout_direction")
+            ] = "FALSE_BREAKOUT"
 
         elif result.iloc[i]["false_breakdown"]:
-            result.iloc[i, result.columns.get_loc(
-                "breakout_direction"
-            )] = "FALSE_BREAKDOWN"
+            result.iat[
+                i,
+                result.columns.get_loc("breakout_direction")
+            ] = "FALSE_BREAKDOWN"
+
+    # Keep every confirmed level in the state, including inactive levels.
+    for level in active_levels + pending_retests:
+        saved_levels[level["level_id"]] = _copy_level(level)
+
+    state["timeframe"] = timeframe
+    state["last_processed_timestamp"] = str(data.index[-1])
 
     result.attrs["events"] = events
     result.attrs["timeframe"] = timeframe
+    result.attrs["level_state"] = state
 
-    return result, events
+    return result, events, state
+
+
+def run_breakout_engine(
+    df,
+    timeframe=DEFAULT_TIMEFRAME,
+    retest_atr=DEFAULT_RETEST_ATR,
+    level_state=None
+):
+    return _run_engine(
+        df,
+        timeframe=timeframe,
+        retest_atr=retest_atr,
+        level_state=level_state
+    )
 
 
 def calculate_levels(
     df,
     period=20,
     timeframe=DEFAULT_TIMEFRAME,
-    monitor_levels=DEFAULT_MONITOR_LEVELS
+    monitor_levels=None,
+    level_state=None
 ):
-    data, _ = _run_engine(
+    data, _, _ = _run_engine(
         df,
         timeframe=timeframe,
-        monitor_levels=monitor_levels
+        level_state=level_state
     )
 
     if data is None:
@@ -589,20 +602,19 @@ def detect_breakouts(
     df,
     period=20,
     timeframe=DEFAULT_TIMEFRAME,
-    monitor_levels=DEFAULT_MONITOR_LEVELS,
-    retest_atr=DEFAULT_RETEST_ATR
+    monitor_levels=None,
+    retest_atr=DEFAULT_RETEST_ATR,
+    level_state=None
 ):
-    data, _ = _run_engine(
+    data, _, _ = _run_engine(
         df,
         timeframe=timeframe,
-        monitor_levels=monitor_levels,
-        retest_atr=retest_atr
+        retest_atr=retest_atr,
+        level_state=level_state
     )
 
     if data is None:
         return pd.DataFrame(index=df.index)
-
-    # Preserve the original lowercase column interface.
 
     result = data.copy()
 
@@ -629,18 +641,16 @@ def get_breakout_details(
     df,
     period=20,
     timeframe=DEFAULT_TIMEFRAME,
-    monitor_levels=DEFAULT_MONITOR_LEVELS,
-    retest_atr=DEFAULT_RETEST_ATR
+    monitor_levels=None,
+    retest_atr=DEFAULT_RETEST_ATR,
+    level_state=None
 ):
-    data, events = _run_engine(
+    _, events, _ = _run_engine(
         df,
         timeframe=timeframe,
-        monitor_levels=monitor_levels,
-        retest_atr=retest_atr
+        retest_atr=retest_atr,
+        level_state=level_state
     )
-
-    if data is None:
-        return []
 
     return sorted(
         events,
@@ -655,21 +665,21 @@ def get_breakout_signals(
     df,
     period=20,
     timeframe=DEFAULT_TIMEFRAME,
-    monitor_levels=DEFAULT_MONITOR_LEVELS,
-    retest_atr=DEFAULT_RETEST_ATR
+    monitor_levels=None,
+    retest_atr=DEFAULT_RETEST_ATR,
+    level_state=None
 ):
-    data, events = _run_engine(
+    data, events, _ = _run_engine(
         df,
         timeframe=timeframe,
-        monitor_levels=monitor_levels,
-        retest_atr=retest_atr
+        retest_atr=retest_atr,
+        level_state=level_state
     )
 
     if data is None or data.empty:
         return []
 
     latest_index = len(data) - 1
-
     signals = []
 
     for event in events:
