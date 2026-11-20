@@ -36,6 +36,8 @@ TIMEFRAME_MINUTES = {
     "1wk": 10080,
 }
 
+PENDING_ALERTS_KEY = "_pending_alerts"
+
 
 def normalize_event_timestamp(timestamp, market):
     if timestamp is None:
@@ -126,6 +128,7 @@ def build_event_alert(
     event_name,
     timestamp=None,
     points=None,
+    chart_data=None,
 ):
     direction_ar = {
         "BULLISH": "صعودي",
@@ -201,6 +204,7 @@ def build_event_alert(
         "timestamp": normalized_timestamp,
         "created_at": created_at,
         "points": points or {},
+        "chart_data": chart_data or {},
         "message": message,
     }
 
@@ -467,11 +471,6 @@ def _collect_trendline_event(
         end_price - start_price
     ) / index_difference
 
-    previous_level = (
-        start_price
-        + slope * (latest_index - 1 - start_index)
-    )
-
     current_level = end_price
 
     pattern_name = pattern.get("pattern")
@@ -626,6 +625,11 @@ def collect_classic_alerts(
             event_name=event["event_name"],
             timestamp=data.index[-1],
             points=event["points"],
+            chart_data={
+                "event_index": latest_index,
+                "event_level": event["level"],
+                "event_type": event["event_type"],
+            },
         )
 
         alerts.append(alert)
@@ -737,11 +741,73 @@ def collect_breakout_alerts(
             event_id=event_id,
             event_name=event_name,
             timestamp=timestamp,
+            chart_data={
+                "event_index": event_index,
+                "event_level": float(level),
+                "event_type": event_type,
+                "level_id": level_id,
+                "breakout_type": event.get("breakout_type"),
+                "breakout_timestamp": event.get("breakout_timestamp"),
+            },
         )
 
         alerts.append(alert)
 
     return alerts
+
+
+def _queue_alerts_in_state(market_state, alerts):
+    pending = market_state.get(
+        PENDING_ALERTS_KEY,
+        []
+    )
+
+    if not isinstance(pending, list):
+        pending = []
+
+    existing_ids = {
+        str(item.get("queue_id"))
+        for item in pending
+        if isinstance(item, dict) and item.get("queue_id")
+    }
+
+    added = 0
+
+    for alert in alerts:
+        if not isinstance(alert, dict):
+            continue
+
+        symbol = str(alert.get("symbol", "")).strip().upper()
+        timeframe = str(alert.get("timeframe", "")).strip().lower()
+        event_id = str(alert.get("event_id", "")).strip()
+
+        if not symbol or not timeframe or not event_id:
+            continue
+
+        queue_id = "|".join([
+            market,
+            symbol,
+            timeframe,
+            event_id,
+        ])
+
+        if queue_id in existing_ids:
+            continue
+
+        pending.append({
+            "queue_id": queue_id,
+            "queued_at": datetime.now(
+                timezone.utc
+            ).isoformat(),
+            "alert": alert,
+        })
+
+        existing_ids.add(queue_id)
+        added += 1
+
+    market_state[PENDING_ALERTS_KEY] = pending
+
+    return added
 
 
 def collect_market_alerts(
@@ -832,10 +898,18 @@ def collect_market_alerts(
                 symbol_states[timeframe] = level_state
                 state_changed = True
 
-    if state_changed:
-        save_market_state(
+    queued_count = _queue_alerts_in_state(
+        market_state,
+        alerts,
+    )
+
+    if state_changed or queued_count:
+        saved = save_market_state(
             market,
             market_state
         )
+
+        if not saved:
+            return []
 
     return alerts
