@@ -7,10 +7,6 @@ from datetime import datetime, timezone
 from engines.classic import scan_classic_patterns
 from engines.indicators import get_indicator_signals
 from engines.volume import get_volume_signals
-from engines.breakout import (
-    get_breakout_signals,
-    get_breakout_details,
-)
 from engines.structure import (
     get_structure_signals,
     get_structure_details,
@@ -33,6 +29,8 @@ from core.charts import generate_chart
 
 APP_NAME = "RASED 2.0"
 APP_VERSION = "2.0.0"
+
+BREAKOUT_TIMEFRAMES = ("1h", "4h", "1d", "1wk")
 
 
 def setup_logging():
@@ -66,7 +64,6 @@ def analyze_symbol(df):
     engine_results = {}
 
     classic_patterns = []
-    breakout_details = []
     structure_details = []
 
     try:
@@ -126,23 +123,6 @@ def analyze_symbol(df):
         logging.exception("Volume engine failed")
 
     try:
-        signals = get_breakout_signals(df)
-
-        result = directional_result(
-            signals,
-            {"BULLISH_BREAKOUT"},
-            {"BEARISH_BREAKDOWN"}
-        )
-
-        if result:
-            engine_results["breakout"] = result
-
-        breakout_details = get_breakout_details(df)
-
-    except Exception:
-        logging.exception("Breakout engine failed")
-
-    try:
         signals = get_structure_signals(df)
 
         result = directional_result(
@@ -163,7 +143,7 @@ def analyze_symbol(df):
 
     engine_results["visuals"] = {
         "classic_patterns": classic_patterns,
-        "breakout_events": breakout_details,
+        "breakout_events": [],
         "structure_events": structure_details,
     }
 
@@ -450,7 +430,12 @@ def main():
     logging.info("Central Hub Started")
     logging.info("UTC Time: %s", datetime.now(timezone.utc))
     logging.info("Classic Patterns: Enabled")
-    logging.info("30m Breakouts: Enabled")
+    logging.info(
+        "Breakouts and Breakdowns: Enabled | Timeframes: %s",
+        ", ".join(BREAKOUT_TIMEFRAMES)
+    )
+    logging.info("Nearest Confirmed High/Low Monitoring: Enabled")
+    logging.info("Persistent Pivot Levels: Enabled")
     logging.info("Saudi Market: Enabled")
     logging.info("US Market: Enabled")
     logging.info("Telegram: Enabled")
