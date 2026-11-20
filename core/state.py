@@ -21,6 +21,10 @@ DEFAULT_COOLDOWN_HOURS = 24
 PENDING_ALERTS_KEY = "_pending_alerts"
 
 
+def _utc_now():
+    return datetime.now(timezone.utc)
+
+
 def load_market_state(market):
     if market not in STATE_FILES:
         raise ValueError("Unsupported market")
@@ -112,11 +116,16 @@ def build_alert_key(
     level=None,
     event_id=None
 ):
-    normalized_level = (
-        "NONE"
-        if level is None
-        else format(float(level), ".8f")
-    )
+    if level is None:
+        normalized_level = "NONE"
+    else:
+        try:
+            normalized_level = format(
+                float(level),
+                ".8f"
+            )
+        except (TypeError, ValueError):
+            normalized_level = str(level).strip()
 
     normalized_event_id = (
         "NONE"
@@ -138,7 +147,10 @@ def _build_pending_id(alert):
     event_id = alert.get("event_id")
 
     if event_id is not None:
-        return str(event_id).strip()
+        normalized_id = str(event_id).strip()
+
+        if normalized_id:
+            return normalized_id
 
     identity = {
         "symbol": alert.get("symbol"),
@@ -166,12 +178,20 @@ def _build_pending_id(alert):
 def enqueue_pending_alert(
     market,
     alert,
-    queue_id=None
+    queue_id=None,
+    state=None
 ):
+    if market not in STATE_FILES:
+        raise ValueError("Unsupported market")
+
     if not isinstance(alert, dict):
         raise TypeError("Alert must be a dictionary")
 
-    state = load_market_state(market)
+    if state is None:
+        state = load_market_state(market)
+
+    if not isinstance(state, dict):
+        raise TypeError("State must be a dictionary")
 
     pending = state.get(
         PENDING_ALERTS_KEY,
@@ -190,20 +210,18 @@ def enqueue_pending_alert(
     if not pending_id:
         raise ValueError("Pending alert ID cannot be empty")
 
-    for item in pending:
-        if (
-            isinstance(item, dict)
-            and item.get("queue_id") == pending_id
-        ):
-            return True
+    already_exists = any(
+        isinstance(item, dict)
+        and str(item.get("queue_id")) == pending_id
+        for item in pending
+    )
 
-    pending.append({
-        "queue_id": pending_id,
-        "queued_at": datetime.now(
-            timezone.utc
-        ).isoformat(),
-        "alert": deepcopy(alert),
-    })
+    if not already_exists:
+        pending.append({
+            "queue_id": pending_id,
+            "queued_at": _utc_now().isoformat(),
+            "alert": deepcopy(alert),
+        })
 
     state[PENDING_ALERTS_KEY] = pending
 
@@ -249,6 +267,9 @@ def complete_pending_alert(
     queue_id,
     alert=None
 ):
+    if market not in STATE_FILES:
+        raise ValueError("Unsupported market")
+
     if not queue_id:
         return False
 
@@ -260,7 +281,7 @@ def complete_pending_alert(
     )
 
     if not isinstance(pending, list):
-        pending = []
+        return False
 
     matching_item = None
 
@@ -293,9 +314,7 @@ def complete_pending_alert(
         event_id=alert_data.get("event_id"),
     )
 
-    state[key] = datetime.now(
-        timezone.utc
-    ).isoformat()
+    state[key] = _utc_now().isoformat()
 
     state[PENDING_ALERTS_KEY] = [
         item
@@ -306,10 +325,25 @@ def complete_pending_alert(
         )
     ]
 
-    return save_market_state(
+    saved = save_market_state(
         market,
         state
     )
+
+    if saved:
+        logging.info(
+            "Pending alert completed | Market: %s | Queue ID: %s",
+            market,
+            queue_id
+        )
+    else:
+        logging.error(
+            "Failed to complete pending alert | Market: %s | Queue ID: %s",
+            market,
+            queue_id
+        )
+
+    return saved
 
 
 def is_duplicate_alert(
@@ -335,7 +369,7 @@ def is_duplicate_alert(
 
     timestamp = state.get(key)
 
-    if not timestamp:
+    if not isinstance(timestamp, str):
         return False
 
     try:
@@ -348,9 +382,7 @@ def is_duplicate_alert(
                 tzinfo=timezone.utc
             )
 
-        age = datetime.now(
-            timezone.utc
-        ) - previous_time.astimezone(
+        age = _utc_now() - previous_time.astimezone(
             timezone.utc
         )
 
@@ -382,9 +414,7 @@ def record_sent_alert(
         event_id=event_id,
     )
 
-    state[key] = datetime.now(
-        timezone.utc
-    ).isoformat()
+    state[key] = _utc_now().isoformat()
 
     return save_market_state(
         market,
@@ -398,20 +428,20 @@ def cleanup_market_state(
 ):
     state = load_market_state(market)
 
-    cutoff = datetime.now(
-        timezone.utc
-    ) - timedelta(days=retention_days)
+    cutoff = _utc_now() - timedelta(
+        days=retention_days
+    )
 
     cleaned = {}
 
     for key, value in state.items():
 
-        # Preserve nested engine states and pending alerts.
+        # Preserve all nested engine states and pending queues.
         if isinstance(value, (dict, list)):
             cleaned[key] = value
             continue
 
-        # Preserve non-timestamp values.
+        # Preserve non-string values.
         if not isinstance(value, str):
             cleaned[key] = value
             continue
@@ -432,6 +462,7 @@ def cleanup_market_state(
                 cleaned[key] = value
 
         except (TypeError, ValueError):
+            # Unknown string values are preserved.
             cleaned[key] = value
 
     return save_market_state(
