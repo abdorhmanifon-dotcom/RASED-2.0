@@ -3,8 +3,9 @@ from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
 from engines.classic import scan_classic_patterns
-from engines.breakout import get_breakout_details
+from engines.breakout import run_breakout_engine
 from symbols.metadata import get_stock_info
+from core.state import load_market_state, save_market_state
 
 
 CLASSIC_TIMEFRAMES = {
@@ -14,7 +15,12 @@ CLASSIC_TIMEFRAMES = {
     "1wk",
 }
 
-BREAKOUT_TIMEFRAME = "30m"
+BREAKOUT_TIMEFRAMES = {
+    "1h",
+    "4h",
+    "1d",
+    "1wk",
+}
 
 MARKET_TIMEZONES = {
     "SA": "Asia/Riyadh",
@@ -24,7 +30,6 @@ MARKET_TIMEZONES = {
 RIYADH_TIMEZONE = ZoneInfo("Asia/Riyadh")
 
 TIMEFRAME_MINUTES = {
-    "30m": 30,
     "1h": 60,
     "4h": 240,
     "1d": 1440,
@@ -62,7 +67,7 @@ def normalize_event_timestamp(timestamp, market):
         return None
 
 
-def is_closed_candle(data, market, timeframe="30m"):
+def is_closed_candle(data, market, timeframe="1h"):
     if data is None or data.empty:
         return False
 
@@ -633,10 +638,11 @@ def collect_breakout_alerts(
     market,
     timeframe,
     data,
+    level_state=None,
 ):
     alerts = []
 
-    if timeframe != BREAKOUT_TIMEFRAME:
+    if timeframe not in BREAKOUT_TIMEFRAMES:
         return alerts
 
     if data is None or data.empty or len(data) < 30:
@@ -649,12 +655,35 @@ def collect_breakout_alerts(
     ):
         return alerts
 
-    events = get_breakout_details(data)
+    _, events, updated_state = run_breakout_engine(
+        data,
+        timeframe=timeframe,
+        level_state=level_state,
+    )
+
+    if isinstance(level_state, dict) and isinstance(updated_state, dict):
+        level_state.clear()
+        level_state.update(updated_state)
 
     if not events:
         return alerts
 
     latest_index = len(data) - 1
+
+    event_names = {
+        "BULLISH_BREAKOUT": (
+            "BULLISH",
+            "اختراق مقاومة مؤكد",
+        ),
+        "BEARISH_BREAKDOWN": (
+            "BEARISH",
+            "كسر دعم مؤكد",
+        ),
+        "RETEST_CONFIRMED": (
+            None,
+            "إعادة اختبار مؤكدة",
+        ),
+    }
 
     for event in events:
         try:
@@ -667,16 +696,20 @@ def collect_breakout_alerts(
 
         event_type = event.get("event")
 
-        if event_type == "BULLISH_BREAKOUT":
-            direction = "BULLISH"
-            event_name = "اختراق مقاومة مؤكد"
-
-        elif event_type == "BEARISH_BREAKDOWN":
-            direction = "BEARISH"
-            event_name = "كسر دعم مؤكد"
-
-        else:
+        if event_type not in event_names:
             continue
+
+        direction, event_name = event_names[event_type]
+
+        if event_type == "RETEST_CONFIRMED":
+            breakout_type = event.get("breakout_type")
+
+            if breakout_type == "BULLISH_BREAKOUT":
+                direction = "BULLISH"
+            elif breakout_type == "BEARISH_BREAKDOWN":
+                direction = "BEARISH"
+            else:
+                continue
 
         level = event.get("level")
 
@@ -684,11 +717,14 @@ def collect_breakout_alerts(
             continue
 
         timestamp = data.index[event_index]
+        level_id = event.get("level_id", "")
 
         event_id = (
             f"{event_type}:"
-            f"{timestamp}:"
-            f"{float(level):.8f}"
+            f"{symbol}:"
+            f"{timeframe}:"
+            f"{level_id}:"
+            f"{timestamp}"
         )
 
         alert = build_event_alert(
@@ -717,6 +753,22 @@ def collect_market_alerts(
 
     if not isinstance(market_results, dict):
         return alerts
+
+    market_state = load_market_state(market)
+
+    if not isinstance(market_state, dict):
+        market_state = {}
+
+    breakout_states = market_state.setdefault(
+        "breakout_levels",
+        {}
+    )
+
+    if not isinstance(breakout_states, dict):
+        breakout_states = {}
+        market_state["breakout_levels"] = breakout_states
+
+    state_changed = False
 
     for symbol, result in market_results.items():
         if not isinstance(result, dict):
@@ -749,14 +801,41 @@ def collect_market_alerts(
                     )
                 )
 
-            elif timeframe == BREAKOUT_TIMEFRAME:
+            if timeframe in BREAKOUT_TIMEFRAMES:
+                symbol_states = breakout_states.setdefault(
+                    symbol,
+                    {}
+                )
+
+                if not isinstance(symbol_states, dict):
+                    symbol_states = {}
+                    breakout_states[symbol] = symbol_states
+
+                level_state = symbol_states.get(timeframe)
+
+                if not isinstance(level_state, dict):
+                    level_state = {
+                        "levels": {}
+                    }
+                    symbol_states[timeframe] = level_state
+
                 alerts.extend(
                     collect_breakout_alerts(
                         symbol=symbol,
                         market=market,
                         timeframe=timeframe,
                         data=data,
+                        level_state=level_state,
                     )
                 )
+
+                symbol_states[timeframe] = level_state
+                state_changed = True
+
+    if state_changed:
+        save_market_state(
+            market,
+            market_state
+        )
 
     return alerts
