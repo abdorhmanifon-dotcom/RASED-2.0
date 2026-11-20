@@ -9,6 +9,11 @@ DEFAULT_TIMEFRAME = "1h"
 DEFAULT_RETEST_ATR = 0.20
 MIN_DATA_ROWS = 10
 
+PENDING_STATUSES = {
+    "BREAKOUT_CONFIRMED",
+    "BREAKDOWN_CONFIRMED",
+}
+
 
 def _normalize_data(df):
     if not isinstance(df, pd.DataFrame):
@@ -132,9 +137,11 @@ def _build_levels(data, timeframe):
             "status": "ACTIVE",
             "false_event_sent": False,
             "breakout_index": None,
+            "breakout_timestamp": None,
             "breakout_type": None,
             "retest_confirmed": False,
             "retest_index": None,
+            "retest_timestamp": None,
         })
 
     return sorted(
@@ -197,6 +204,7 @@ def _create_event(
         "confirmed_at": level["confirmed_at"],
         "strength": level.get("strength", "MINOR"),
         "timeframe": timeframe,
+        "breakout_type": level.get("breakout_type"),
         "open": (
             float(row["Open"])
             if "Open" in row.index
@@ -219,6 +227,63 @@ def _prepare_level_state(level_state):
     return level_state
 
 
+def _get_start_index(data, last_processed_timestamp):
+    if not last_processed_timestamp:
+        return 0
+
+    timestamps = [
+        str(timestamp)
+        for timestamp in data.index
+    ]
+
+    if last_processed_timestamp in timestamps:
+        return timestamps.index(last_processed_timestamp) + 1
+
+    try:
+        last_timestamp = pd.Timestamp(
+            last_processed_timestamp
+        )
+
+        for position, timestamp in enumerate(data.index):
+            if pd.Timestamp(timestamp) > last_timestamp:
+                return position
+
+        return len(data)
+
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _is_after_breakout(level, timestamp, index, index_positions):
+    breakout_timestamp = level.get("breakout_timestamp")
+
+    if breakout_timestamp:
+        breakout_position = index_positions.get(
+            str(breakout_timestamp)
+        )
+
+        if breakout_position is not None:
+            return index > breakout_position
+
+        try:
+            return (
+                pd.Timestamp(timestamp)
+                > pd.Timestamp(breakout_timestamp)
+            )
+        except (TypeError, ValueError, OverflowError):
+            pass
+
+    breakout_index = level.get("breakout_index")
+
+    if breakout_index is not None:
+        try:
+            return index > int(breakout_index)
+        except (TypeError, ValueError):
+            return False
+
+    return False
+
+
 def _run_engine(
     df,
     timeframe=DEFAULT_TIMEFRAME,
@@ -238,13 +303,14 @@ def _run_engine(
     state = _prepare_level_state(level_state)
     saved_levels = state["levels"]
 
-    levels_by_confirmation = {}
+    last_processed_timestamp = state.get(
+        "last_processed_timestamp"
+    )
 
-    for level in detected_levels:
-        levels_by_confirmation.setdefault(
-            level["confirmation_index"],
-            []
-        ).append(level)
+    start_index = _get_start_index(
+        data,
+        last_processed_timestamp
+    )
 
     result = data.copy()
 
@@ -275,23 +341,63 @@ def _run_engine(
         for position, timestamp in enumerate(data.index)
     }
 
-    # Restore previously saved levels.
+    levels_by_confirmation = {}
+
+    for detected in detected_levels:
+        confirmation_index = detected["confirmation_index"]
+
+        if detected["level_id"] in saved_levels:
+            continue
+
+        if confirmation_index < start_index:
+            level = _copy_level(detected)
+            saved_levels[level["level_id"]] = _copy_level(level)
+            active_levels.append(level)
+            continue
+
+        levels_by_confirmation.setdefault(
+            confirmation_index,
+            []
+        ).append(detected)
+
+    # Restore previously saved active levels and pending retests.
     for level_id, saved_level in list(saved_levels.items()):
         level = _copy_level(saved_level)
 
         if level.get("status") == "ACTIVE":
-            active_levels.append(level)
+            if not any(
+                item["level_id"] == level_id
+                for item in active_levels
+            ):
+                active_levels.append(level)
 
         elif (
-            level.get("status") in (
-                "BREAKOUT_CONFIRMED",
-                "BREAKDOWN_CONFIRMED"
-            )
+            level.get("status") in PENDING_STATUSES
             and not level.get("retest_confirmed", False)
         ):
-            pending_retests.append(level)
+            # Migrate older saved states that used only an index.
+            if not level.get("breakout_timestamp"):
+                old_index = level.get("breakout_index")
 
-    for i in range(len(data)):
+                if old_index is not None:
+                    try:
+                        old_index = int(old_index)
+
+                        if 0 <= old_index < len(data):
+                            level["breakout_timestamp"] = str(
+                                data.index[old_index]
+                            )
+                    except (TypeError, ValueError):
+                        pass
+
+            if not any(
+                item["level_id"] == level_id
+                for item in pending_retests
+            ):
+                pending_retests.append(level)
+
+    # Process only candles that have not been processed before.
+    for i in range(start_index, len(data)):
         row = data.iloc[i]
         timestamp = data.index[i]
 
@@ -304,7 +410,7 @@ def _run_engine(
         current_high = highs[i]
         current_low = lows[i]
 
-        # Add pivots only after their confirmation candle.
+        # Activate newly confirmed pivots at their confirmation candle.
         newly_confirmed = levels_by_confirmation.get(i, [])
 
         for detected in newly_confirmed:
@@ -321,7 +427,7 @@ def _run_engine(
         if i == 0 or not np.isfinite(previous_close):
             continue
 
-        # Select only the nearest active high and low.
+        # Monitor only the nearest active resistance and support.
         nearest_high, nearest_low = _select_nearest_levels(
             active_levels,
             previous_close
@@ -346,7 +452,7 @@ def _run_engine(
 
         tolerance = float(current_atr) * float(retest_atr)
 
-        # Confirm breakout of the nearest resistance only.
+        # Confirm breakout of the nearest resistance.
         if nearest_high is not None:
             level = nearest_high
             price = level["price"]
@@ -354,18 +460,21 @@ def _run_engine(
             if previous_close <= price and current_close > price:
                 level["status"] = "BREAKOUT_CONFIRMED"
                 level["breakout_index"] = i
+                level["breakout_timestamp"] = str(timestamp)
                 level["breakout_type"] = "BULLISH_BREAKOUT"
 
-                event = _create_event(
-                    "BULLISH_BREAKOUT",
-                    i,
-                    timestamp,
-                    level,
-                    row,
-                    timeframe
-                )
+                saved_levels[level["level_id"]] = _copy_level(level)
 
-                events.append(event)
+                events.append(
+                    _create_event(
+                        "BULLISH_BREAKOUT",
+                        i,
+                        timestamp,
+                        level,
+                        row,
+                        timeframe
+                    )
+                )
 
                 result.iat[
                     i,
@@ -380,6 +489,8 @@ def _run_engine(
                 and not level.get("false_event_sent", False)
             ):
                 level["false_event_sent"] = True
+
+                saved_levels[level["level_id"]] = _copy_level(level)
 
                 events.append(
                     _create_event(
@@ -397,7 +508,7 @@ def _run_engine(
                     result.columns.get_loc("false_breakout")
                 ] = True
 
-        # Confirm breakdown of the nearest support only.
+        # Confirm breakdown of the nearest support.
         if nearest_low is not None:
             level = nearest_low
             price = level["price"]
@@ -405,18 +516,21 @@ def _run_engine(
             if previous_close >= price and current_close < price:
                 level["status"] = "BREAKDOWN_CONFIRMED"
                 level["breakout_index"] = i
+                level["breakout_timestamp"] = str(timestamp)
                 level["breakout_type"] = "BEARISH_BREAKDOWN"
 
-                event = _create_event(
-                    "BEARISH_BREAKDOWN",
-                    i,
-                    timestamp,
-                    level,
-                    row,
-                    timeframe
-                )
+                saved_levels[level["level_id"]] = _copy_level(level)
 
-                events.append(event)
+                events.append(
+                    _create_event(
+                        "BEARISH_BREAKDOWN",
+                        i,
+                        timestamp,
+                        level,
+                        row,
+                        timeframe
+                    )
+                )
 
                 result.iat[
                     i,
@@ -431,6 +545,8 @@ def _run_engine(
                 and not level.get("false_event_sent", False)
             ):
                 level["false_event_sent"] = True
+
+                saved_levels[level["level_id"]] = _copy_level(level)
 
                 events.append(
                     _create_event(
@@ -448,9 +564,14 @@ def _run_engine(
                     result.columns.get_loc("false_breakdown")
                 ] = True
 
-        # Confirm retests after the original breakout candle.
+        # Confirm retests only after the original breakout candle.
         for level in pending_retests[:]:
-            if i <= int(level.get("breakout_index", i)):
+            if not _is_after_breakout(
+                level,
+                timestamp,
+                i,
+                index_positions
+            ):
                 continue
 
             price = float(level["price"])
@@ -471,7 +592,10 @@ def _run_engine(
             ):
                 level["retest_confirmed"] = True
                 level["retest_index"] = i
+                level["retest_timestamp"] = str(timestamp)
                 level["status"] = "RETEST_CONFIRMED"
+
+                saved_levels[level["level_id"]] = _copy_level(level)
 
                 result.iat[
                     i,
@@ -497,7 +621,10 @@ def _run_engine(
             ):
                 level["retest_confirmed"] = True
                 level["retest_index"] = i
+                level["retest_timestamp"] = str(timestamp)
                 level["status"] = "RETEST_CONFIRMED"
+
+                saved_levels[level["level_id"]] = _copy_level(level)
 
                 result.iat[
                     i,
@@ -517,7 +644,7 @@ def _run_engine(
 
                 pending_retests.remove(level)
 
-        # Update the persistent level record.
+        # Persist current status of all monitored levels.
         for level in active_levels + pending_retests:
             saved_levels[level["level_id"]] = _copy_level(level)
 
@@ -545,12 +672,17 @@ def _run_engine(
                 result.columns.get_loc("breakout_direction")
             ] = "FALSE_BREAKDOWN"
 
-    # Keep every confirmed level in the state, including inactive levels.
+    # Preserve every saved level, including completed and inactive levels.
     for level in active_levels + pending_retests:
         saved_levels[level["level_id"]] = _copy_level(level)
 
+    if len(data) > 0 and start_index < len(data):
+        state["last_processed_timestamp"] = str(data.index[-1])
+
+    elif not state.get("last_processed_timestamp") and len(data) > 0:
+        state["last_processed_timestamp"] = str(data.index[-1])
+
     state["timeframe"] = timeframe
-    state["last_processed_timestamp"] = str(data.index[-1])
 
     result.attrs["events"] = events
     result.attrs["timeframe"] = timeframe
